@@ -1,0 +1,106 @@
+// Backup files: make, lock with a password, read back, check, and restore.
+import { S, commit, meta, load, UI } from "./state.js";
+import { readAll } from "./store.js";
+import { isoDate } from "./util.js";
+
+const APP = "workout-log", FORMAT = 1, ROUNDS = 600000;
+
+/* ---------- password protection: PBKDF2-SHA-256 key, AES-256-GCM ---------- */
+const toB64 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+const fromB64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+async function key(pass, salt, iterations) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+export async function makeBackup({ pictures, pass }) {
+  const created = new Date().toISOString();
+  const images = pictures ? (await readAll(["images"])).images : [];
+  const body = {
+    app: APP, format: FORMAT, created, pictures,
+    data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images, cats: S.cats, fav: S.fav },
+  };
+  let text = JSON.stringify(body);
+  if (pass) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const locked = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(pass, salt, ROUNDS), new TextEncoder().encode(text));
+    text = JSON.stringify({ app: APP, format: FORMAT, created, locked: true, iterations: ROUNDS, salt: toB64(salt), iv: toB64(iv), payload: toB64(new Uint8Array(locked)) });
+  }
+  return new File([text], `workout-log-${isoDate()}${pass ? "-locked" : ""}.json`, { type: "application/json" });
+}
+
+/* ---------- reading a file. Nothing in it is trusted until it has been checked ---------- */
+export class BackupError extends Error {}
+export function readFile(text) {
+  let f;
+  try { f = JSON.parse(text); } catch { throw new BackupError("That file isn’t a workout log backup, or it is damaged."); }
+  if (f?.app !== APP) throw new BackupError("That file isn’t a workout log backup.");
+  if (!(f.format <= FORMAT)) throw new BackupError("That backup was made by a newer version. Update the app, then try again.");
+  return f;
+}
+export async function unlock(f, pass) {
+  let text;
+  try {
+    const iterations = Math.min(Math.max(+f.iterations, 1), 5e6);
+    text = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(f.iv) }, await key(pass, fromB64(f.salt), iterations), fromB64(f.payload)));
+  } catch { throw new BackupError("That password didn’t open the file."); }
+  return readFile(text);
+}
+
+const str = (v, max = 200) => typeof v === "string" ? v.slice(0, max) : "";
+const num = v => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+const whole = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
+const arr = v => Array.isArray(v) ? v : [];
+const need = (ok, what) => { if (!ok) throw new BackupError(`The backup is damaged (${what}). Nothing was changed.`); };
+const oneOf = (v, list) => list.includes(v) ? v : list[0];
+const link = v => /^https?:\/\//.test(str(v, 2000)) ? str(v, 2000) : "";
+
+const cleanExercise = e => ({ id: str(e.id), name: str(e.name), type: oneOf(e.type, ["w", "b", "a", "t"]), target: str(e.target, 20) || "10", count: whole(e.count, 1, 2, 1), side: !!e.side });
+function cleanWorkout(w) {
+  need(str(w?.id) && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.ex), "a workout");
+  return {
+    id: str(w.id), sessionId: str(w.sessionId), name: str(w.name) || "Workout", mode: oneOf(w.mode, ["standard", "circuit"]), rounds: whole(w.rounds, 1, 99, 1),
+    startedAt: num(w.startedAt) ?? 0, date: w.date, mins: num(w.mins) ?? 0, savedAt: num(w.savedAt) ?? 0,
+    ex: w.ex.map(e => ({ ...cleanExercise(e), assist: !!e.assist, sets: arr(e.sets).map(s => ({ no: whole(s.no, 1, 99, 1), side: ["L", "R"].includes(s.side) ? s.side : "", kg: num(s.kg), r: num(s.r), sec: num(s.sec), d: !!s.d })) })),
+  };
+}
+export function check(f) {
+  const d = f.data;
+  need(d && Array.isArray(d.workouts), "no records found");
+  return {
+    created: str(f.created), pictures: !!f.pictures,
+    workouts: d.workouts.map(cleanWorkout),
+    templates: arr(d.templates).map(t => {
+      need(str(t?.id), "a saved workout");
+      return { id: str(t.id), name: str(t.name) || "Workout", mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), created: num(t.created) ?? 0, ex: arr(t.ex).map(x => str(x)).filter(Boolean) };
+    }),
+    exercises: arr(d.exercises).map(e => {
+      need(str(e?.id), "an exercise");
+      const cats = arr(e.cats).map(c => str(c, 30)).filter(Boolean);
+      return e.custom ? { ...cleanExercise(e), custom: true, cats, url: link(e.url) } : { id: str(e.id), cats, url: link(e.url), count: whole(e.count, 1, 2, 1) };
+    }),
+    images: arr(d.images).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id),
+    cats: arr(d.cats).map(c => str(c, 30)).filter(Boolean),
+    fav: Object.fromEntries(Object.entries(d.fav ?? {}).filter(([, v]) => v === true)),
+  };
+}
+
+/** Put a checked backup on the device in one all-or-nothing step. Returns a sentence, or null if it failed. */
+export async function restore(b, replace) {
+  const have = { workouts: new Set(S.log.map(w => w.id)), templates: new Set(S.templates.map(t => t.id)), exercises: new Set(Object.keys(S.exercises)), images: new Set((await readAll(["images"])).images.filter(i => i.imgs.length).map(i => i.id)) };
+  const ops = [], added = {};
+  for (const store of ["workouts", "templates", "exercises", "images"]) {
+    // A backup made without pictures leaves the pictures on this device alone.
+    if (replace && (store !== "images" || b.pictures)) ops.push({ store, clear: true });
+    const items = replace ? b[store] : b[store].filter(x => !have[store].has(x.id));
+    items.forEach(put => ops.push({ store, put }));
+    added[store] = items.length;
+  }
+  ops.push(meta("cats", replace ? b.cats : [...new Set([...S.cats, ...b.cats])]), meta("fav", replace ? b.fav : { ...b.fav, ...S.fav }));
+  if (!await commit(ops)) return null;
+  UI.images = {};
+  await load();
+  return replace
+    ? `Restored. This device now has ${added.workouts} recorded workouts.`
+    : `Added ${added.workouts} recorded workouts. ${b.workouts.length - added.workouts} were already here.`;
+}
