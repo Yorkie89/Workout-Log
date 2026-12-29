@@ -1,7 +1,7 @@
 // Pieces shared by several screens.
-import { UI, allCats, colourOf, filteredExercises, missing, usingEquipment } from "../state.js";
+import { UI, allCats, allEquipment, colourOf, equipmentInUse, filteredExercises, missing, usingEquipment } from "../state.js";
 import { inWeek } from "../logic.js";
-import { WEEK_TARGET } from "../config.js";
+import { weekTarget } from "../state.js";
 import { esc, plural } from "../util.js";
 
 export const KINDS = { circuit: "Circuit", standard: "Standard sets" };
@@ -31,12 +31,12 @@ export const options = (list, chosen) => list.map(([v, t]) =>
 /* ---------- the week, drawn as plates on a bar ---------- */
 const HEIGHTS = [52, 70, 88, 106];
 export function weekBar(log, start, { fresh = "" } = {}) {
-  const done = inWeek(log, start), slots = Math.max(WEEK_TARGET, done.length), w = Math.min(40, 262 / slots - 9);
+  const done = inWeek(log, start), target = weekTarget(), slots = Math.max(target, done.length), w = Math.min(40, 262 / slots - 9);
   const plates = Array.from({ length: slots }, (_, i) => {
     const h = HEIGHTS[Math.min(i, 3)], x = 42 + i * (w + 9), t = done[i];
     return `<rect class="${t ? `plate ${colourOf(t.sessionId)}` : "slot"} ${t && t.id === fresh ? "fresh" : ""}" x="${x}" y="${60 - h / 2}" width="${w}" height="${h}" rx="${Math.min(10, w / 3)}"/>`;
   });
-  return `<svg class="weekbar" viewBox="0 0 320 120" role="img" aria-label="${done.length} of ${WEEK_TARGET} workouts this week"><rect class="bar" x="0" y="55" width="320" height="10" rx="5"/><rect class="bar" x="24" y="40" width="10" height="40" rx="4"/>${plates.join("")}</svg>`;
+  return `<svg class="weekbar" viewBox="0 0 320 120" role="img" aria-label="${done.length} of ${target} workouts this week"><rect class="bar" x="0" y="55" width="320" height="10" rx="5"/><rect class="bar" x="24" y="40" width="10" height="40" rx="4"/>${plates.join("")}</svg>`;
 }
 
 /* ---------- exercises ---------- */
@@ -51,7 +51,9 @@ export const finder = () => `<label class="search"><span class="hide">Search exe
   ${usingEquipment() ? toggle("canDo", "", "Only what I have equipment for", UI.canDo) : ""}
   <details class="filters" data-id="filters"><summary>Filter by category${UI.filters.length ? `: ${esc(UI.filters.join(" and "))}` : ""}</summary>
   <div class="chips">${allCats().map(c => pick("filter", c, esc(c), UI.filters.includes(c))).join("")}</div>${addCategory()}</details>
-  ${UI.filters.length ? `<button class="small" data-a="clearFilters">Clear filters</button>` : ""}`;
+  <details class="filters" data-id="kit"><summary>Filter by equipment${UI.kit.length ? `: ${esc(UI.kit.map(id => id === "none" ? "No equipment" : allEquipment().find(q => q.id === id)?.name).join(" and "))}` : ""}</summary>
+  <div class="chips">${pick("kitFilter", "none", "No equipment", UI.kit.includes("none"))}${equipmentInUse().map(q => pick("kitFilter", q.id, esc(q.name), UI.kit.includes(q.id))).join("")}</div></details>
+  ${UI.filters.length || UI.kit.length ? `<button class="small" data-a="clearFilters">Clear filters</button>` : ""}`;
 export function results(drawOne) {
   const list = filteredExercises();
   return `<p class="count" role="status">${plural(list.length, "exercise")}</p>${list.map(drawOne).join("") || "<p>Nothing matches. Try fewer filters or a shorter search.</p>"}`;

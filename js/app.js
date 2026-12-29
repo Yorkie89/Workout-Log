@@ -1,10 +1,11 @@
 // Starts the app, draws the screen and responds to taps.
-import { S, UI, allCats, allSessions, allEquipment, blankForm, byNewest, changeCount, colourOf, commit, library, load, loadImages, meta, onChange, onOtherTab, onSaved,
+import { S, UI, activeProgramme, blankProgramme, programmeProgress, saveProgrammes, allCats, allSessions, allEquipment, blankForm, byNewest, changeCount, colourOf, commit, library, load, loadImages, meta, onChange, onOtherTab, onSaved,
   saveActive, saveBackupTime, saveCats, saveEquipment, saveFav, savePrefs } from "./state.js";
 import { memory } from "./store.js";
 import { elapsedText, finished, forEditing, fromEditing, hasFigures, isComplete, newWorkout, noTimer, restAfter, review, setsFor, tidyTarget, withLast } from "./logic.js";
 import { clock, esc, newId, size, tidyNumber, toNumber } from "./util.js";
 import { check, makeBackup, readFile, restore, unlock } from "./backup.js";
+import { restarted, withNewItems } from "./programme.js";
 import * as cloud from "./cloud.js";
 import { beep, keepAwake, unlockSound } from "./device.js";
 import { canTick, editScreen, greyFor, summaryScreen, workoutScreen } from "./views/workout.js";
@@ -115,7 +116,7 @@ const saveCurrent = w => w === S.active ? saveLive(w) : saveEdit(w);
 
 async function openExerciseForm(x) {
   const imgs = x ? await loadImages(x.id) : [];
-  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", target: x?.target ?? "", needs: [...(x?.needs ?? [])], own: !x || !!x.custom, imgs: [...imgs], msg: "" };
+  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", target: x?.target ?? "", needs: [...(x ? x.needs ?? [] : UI.kit.filter(id => id !== "none"))], own: !x || !!x.custom, imgs: [...imgs], msg: "" };
   UI.newCat = ""; top();
 }
 function removeLast(sets, no, key, apply) {
@@ -127,7 +128,7 @@ function removeLast(sets, no, key, apply) {
 /* ---------- actions: one per data-a value. b = the button's data ---------- */
 const actions = {
   // Moving round
-  tab: b => { if (UI.tab === 3 && +b.k !== 3 && UI.form.id) UI.form = blankForm(); UI.tab = +b.k; UI.filters = []; UI.search = ""; UI.page = ""; top(); },
+  tab: b => { if (UI.tab === 3 && +b.k !== 3) { if (UI.form.id) UI.form = blankForm(); if (UI.prog.id) UI.prog = blankProgramme(); } UI.tab = +b.k; UI.filters = []; UI.kit = []; UI.search = ""; UI.page = ""; top(); },
   page: async b => {
     UI.from = UI.page; UI.page = b.k; UI.backup = { pictures: true, pass: "", pass2: "", file: null, msg: "" }; UI.restore = { found: null, locked: null, pass: "", msg: "" }; describeStorage(); top();
     if (b.k === "backup") await getSignInReady();
@@ -147,12 +148,64 @@ const actions = {
   favourite: b => { if (S.fav[b.k]) delete S.fav[b.k]; else S.fav[b.k] = true; saveFav(); },
   editSession: b => {
     const t = allSessions().find(x => x.id === b.k);
-    UI.form = { ...fromSession(t), id: t.id, builtIn: !!t.builtIn, name: t.name }; UI.tab = 3; UI.filters = []; UI.search = ""; top();
+    UI.form = { ...fromSession(t), id: t.id, builtIn: !!t.builtIn, name: t.name }; UI.tab = 3; UI.making = "workout"; UI.filters = []; UI.kit = []; UI.search = ""; top();
   },
   deleteSession: async b => {
     if (!confirmed("deleteSession" + b.k) || !await commit([{ store: "templates", del: b.k }])) return;
     S.templates = S.templates.filter(t => t.id !== b.k); UI.notice = UI.form.builtIn ? "The original is back." : "Workout deleted."; UI.form = blankForm(); UI.tab = 1; top();
   },
+  hideSession: async b => {
+    if (!confirmed("hideSession" + b.k)) return;
+    const hidden = [...S.hidden, b.k], fav = { ...S.fav }; delete fav[b.k];
+    if (!await commit([meta("hidden", hidden), meta("fav", fav)])) return;
+    S.hidden = hidden; S.fav = fav; UI.notice = `${UI.form.name} removed. You can bring it back at the bottom of Workouts.`; UI.form = blankForm(); UI.tab = 1; top();
+  },
+  showSessions: async () => { if (await commit([meta("hidden", [])])) S.hidden = []; },
+
+  // Programmes
+  making: b => { UI.making = b.k; },
+  newWorkout: () => { UI.tab = 3; UI.making = "workout"; top(); },
+  newProgramme: () => { UI.tab = 3; UI.making = "programme"; if (UI.prog.id) UI.prog = blankProgramme(); top(); },
+  editProgramme: b => {
+    const p = S.programmes.list.find(x => x.id === b.k), have = allSessions().map(t => t.id);
+    UI.prog = { id: p.id, name: p.name, items: p.items.filter(id => have.includes(id)), days: [...p.days], perWeek: String(p.perWeek), weeks: p.weeks ? String(p.weeks) : "", msg: "" }; UI.tab = 3; UI.making = "programme"; top();
+  },
+  progAdd: b => { UI.prog.items.push(b.k); UI.prog.msg = ""; },
+  progAddAll: () => { UI.prog.items.push(...allSessions().map(t => t.id)); UI.prog.msg = ""; },
+  progRemove: b => { UI.prog.items.splice(b.i, 1); },
+  progMove: b => { const l = UI.prog.items, i = +b.i; l.splice(i + +b.k, 0, l.splice(i, 1)[0]); },
+  progDay: b => { const f = UI.prog, d = +b.k; f.days = f.days.includes(d) ? f.days.filter(x => x !== d) : [...f.days, d].sort(); },
+  saveProgramme: async () => {
+    const f = UI.prog, name = f.name.trim(), n = v => /^\d+$/.test(v.trim()) ? +v : NaN, { list, active } = S.programmes;
+    const perWeek = f.days.length || (f.perWeek.trim() ? n(f.perWeek) : Math.min(7, f.items.length)), weeks = f.weeks.trim() ? n(f.weeks) : 0;
+    f.msg = !name ? "Add a name." : list.some(p => p.id !== f.id && p.name.toLowerCase() === name.toLowerCase()) ? "You already have a programme with that name."
+      : !f.items.length ? "Add at least one workout." : !(perWeek >= 1 && perWeek <= 7) ? "Workouts a week must be a whole number from 1 to 7." : !(weeks >= 0 && weeks <= 104) ? "Weeks must be a whole number up to 104, or blank to keep going." : "";
+    if (f.msg) return;
+    const old = list.find(p => p.id === f.id), shared = { name, perWeek, weeks, days: f.days };
+    let p;
+    if (old) p = { ...(JSON.stringify(old.items) === JSON.stringify(f.items) ? old : withNewItems(old, [...f.items], S.log, allSessions().map(t => t.id))), ...shared };
+    else p = { id: newId(), items: [...f.items], startedAt: 0, from: 0, before: 0, skips: [], created: Date.now(), ...shared };
+    const follow = !old && !activeProgramme();
+    if (follow) p = restarted(p);
+    if (!await saveProgrammes(old ? list.map(x => x.id === p.id ? p : x) : [...list, p], follow ? p.id : active)) return;
+    UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = follow || p.id === active ? 0 : 1; UI.notice = follow ? `You are now following ${name}.` : `${name} saved.`; top();
+  },
+  cancelProgramme: () => { if (UI.prog.id) { UI.tab = 1; UI.making = "workout"; } UI.prog = blankProgramme(); top(); },
+  programmeFollow: async b => {
+    // Following one again carries on from where it was.
+    const list = S.programmes.list.map(p => p.id === b.k && !p.startedAt ? restarted(p) : p);
+    if (await saveProgrammes(list, b.k)) { UI.tab = 0; UI.notice = `You are now following ${activeProgramme().name}.`; top(); }
+  },
+  programmeStop: async () => { const name = activeProgramme()?.name; if (await saveProgrammes(S.programmes.list, null)) UI.notice = `Stopped following ${name}. Follow it again to carry on where you were.`; },
+  programmeAgain: b => saveProgrammes(S.programmes.list.map(p => p.id === b.k ? restarted(p) : p), b.k),
+  programmeRestart: async b => { if (confirmed("programmeRestart" + b.k) && await actions.programmeAgain(b)) { UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = 0; top(); } },
+  deleteProgramme: async b => { if (confirmed("deleteProgramme" + b.k) && await saveProgrammes(S.programmes.list.filter(p => p.id !== b.k), S.programmes.active === b.k ? null : S.programmes.active)) { UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = 1; UI.notice = "Programme deleted."; top(); } },
+  skipNext: () => {
+    if (!confirmed("skipNext")) return;
+    const p = activeProgramme(), sessionId = programmeProgress(p).next;
+    return saveProgrammes(S.programmes.list.map(x => x.id === p.id ? { ...x, skips: [...x.skips, { at: Date.now(), sessionId }] } : x), p.id);
+  },
+  undoSkip: () => { const p = activeProgramme(), s = programmeProgress(p).lastSkip; return saveProgrammes(S.programmes.list.map(x => x.id === p.id ? { ...x, skips: x.skips.filter(y => y.at !== s.at) } : x), p.id); },
 
   // Logging
   showLast: () => { S.active.showLast = !S.active.showLast; keep(); },
@@ -197,7 +250,11 @@ const actions = {
   // Exercises
   info: async b => { if (UI.open.has(b.k)) UI.open.delete(b.k); else { await loadImages(b.k); UI.open.add(b.k); } },
   filter: b => { UI.filters = UI.filters.includes(b.k) ? UI.filters.filter(c => c !== b.k) : [...UI.filters, b.k]; },
-  clearFilters: () => { UI.filters = []; },
+  clearFilters: () => { UI.filters = []; UI.kit = []; },
+  kitFilter: b => {
+    if (UI.kit.includes(b.k)) UI.kit = UI.kit.filter(id => id !== b.k);
+    else UI.kit = b.k === "none" ? ["none"] : [...UI.kit.filter(id => id !== "none"), b.k]; // "no equipment" stands alone
+  },
   canDo: () => { UI.canDo = !UI.canDo; },
   addCategory: () => {
     const n = UI.newCat.trim(); if (!n) return;
@@ -265,7 +322,7 @@ const actions = {
     const t = { id: f.id ?? newId(), ...(f.builtIn ? { builtIn: true } : {}), name, mode: f.mode, count: n("count"), rest: n("rest"), roundRest: c ? n("roundRest") : 0, ex: f.ex.map(x => ({ id: x.id, target: x.target.trim() ? tidyTarget(x.target) : "" })), created: before?.created ?? Date.now() };
     if (!await commit([{ store: "templates", put: t }])) return;
     if (before) S.templates[S.templates.indexOf(before)] = t; else S.templates.push(t);
-    UI.form = blankForm(); UI.tab = 1; UI.workoutFilter = "all"; UI.filters = []; UI.notice = `${name} saved.`; top();
+    UI.form = blankForm(); UI.tab = 1; UI.workoutFilter = "all"; UI.filters = []; UI.kit = []; UI.notice = `${name} saved.`; top();
   },
 
   // Backup and restore
@@ -363,6 +420,7 @@ document.addEventListener("input", ev => {
   else if ("search" in d) { UI.search = t.value; document.getElementById("results").innerHTML = exerciseList(); }
   else if (d.target) UI.form.ex[d.target].target = t.value;
   else if (d.form) UI.form[d.form] = t.value;
+  else if (d.prog) UI.prog[d.prog] = t.value;
   else if (d.ex && d.ex !== "type") UI.exForm[d.ex] = t.value;
   else if (d.backup) UI.backup[d.backup] = t.value;
   else if (d.restore) UI.restore[d.restore] = t.value;

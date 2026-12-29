@@ -3,6 +3,7 @@ import { S, UI, colourOf, library } from "../state.js";
 import { elapsedText, feedback, history, isComplete, lastSet, review, totals, withLast } from "../logic.js";
 import { esc, fromIso, monday, plural } from "../util.js";
 import { exerciseInfo, icon, needs, toggle, twice, weekBar } from "./parts.js";
+import { nextLine } from "./programme.js";
 
 const kgLabel = e => e.type === "w" ? (e.count > 1 ? "kg each" : "kg") : e.assist ? "Assist kg" : "Added kg";
 export const greyFor = (w, e, s) => w.showLast && w === S.active ? lastSet(e, s, w.sessionId, S.log) : null;
@@ -72,7 +73,7 @@ export function editScreen() {
 /** Shown once, straight after finishing. */
 export function summaryScreen() {
   const w = UI.summary, t = totals(w), start = monday(fromIso(w.date));
-  return `<div class="session ${colourOf(w.sessionId)}"><h1 class="done-title">${esc(w.name)} done</h1>${weekBar(S.log, start, { fresh: w.id })}
+  return `<div class="session ${colourOf(w.sessionId)}"><h1 class="done-title">${esc(w.name)} done</h1>${weekBar(S.log, start, { fresh: w.id })}${nextLine()}
     <dl class="stats"><div><dt>Weight lifted</dt><dd>${t.kg.toLocaleString("en-GB")}<small> kg</small></dd></div><div><dt>Reps</dt><dd>${t.r}</dd></div><div><dt>Sets</dt><dd>${t.n}</dd></div><div><dt>Minutes</dt><dd>${t.min}</dd></div></dl>
     ${w.ex.filter(e => e.sets.some(s => s.d)).map(e => `<div class="line"><b>${esc(e.name)}</b><p>${esc(feedback(history(e.id, S.log.filter(x => x.date < w.date || (x.date === w.date && x.startedAt <= w.startedAt)))))}</p></div>`).join("")}
     <button class="big go" data-a="closeSummary">Done</button></div>`;

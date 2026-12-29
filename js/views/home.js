@@ -5,6 +5,7 @@ import { APP_NAME } from "../config.js";
 import { esc, plural, ukDate } from "../util.js";
 import { KINDS, categoryPicker, exerciseInfo, finder, icon, needs, options, pick, results, segments, twice } from "./parts.js";
 import { dashboard } from "./dashboard.js";
+import { programmeForm, programmeList } from "./programme.js";
 
 const TABS = [["Dashboard", "home"], ["Workouts", "workouts"], ["Exercises", "exercises"], ["Create", "create"]];
 
@@ -15,10 +16,11 @@ const setText = (e, s) => {
 
 function workouts() {
   const lib = library(), shown = allSessions().filter(t => UI.workoutFilter === "all" || t.mode === UI.workoutFilter).sort((a, b) => !!S.fav[b.id] - !!S.fav[a.id]);
-  return `<h1>Workouts</h1>${segments("workoutFilter", [["all", "All"], ...Object.entries(KINDS)], UI.workoutFilter)}
+  return `<h1>Workouts</h1>${programmeList()}<h2>Workouts</h2>${segments("workoutFilter", [["all", "All"], ...Object.entries(KINDS)], UI.workoutFilter)}
     ${shown.map(t => { const m = [...new Set(t.ex.flatMap(x => missing(lib[x.id])))]; return `<div class="wo ${colourOf(t.id)}"><button class="main" data-a="start" data-k="${esc(t.id)}"><b>${esc(t.name)}</b><small>${KINDS[t.mode]}, ${plural(t.count, t.mode === "circuit" ? "round" : "set")}, ${plural(t.ex.length, "exercise")}</small>${m.length ? `<span class="need">Needs ${esc(m.join(", ").toLowerCase())}</span>` : ""}</button>
       <button class="star" data-a="favourite" data-k="${esc(t.id)}" aria-pressed="${!!S.fav[t.id]}" aria-label="Favourite ${esc(t.name)}">${icon("star")}</button><button data-a="editSession" data-k="${esc(t.id)}" aria-label="Edit ${esc(t.name)}">${icon("edit")}</button></div>`; }).join("")
-      || "<p>No standard set workouts yet. Open Create to make one, or edit a workout and change its type.</p>"}
+      || (allSessions().length ? "<p>None of this type yet. Open Create to make one, or edit a workout and change its type.</p>" : `<p>You have no workouts yet.</p><button class="big go" data-a="newWorkout">Create a workout</button>`)}
+    ${S.hidden.length ? `<button class="big plain" data-a="showSessions">Bring back ${plural(S.hidden.length, "built-in workout")}</button>` : ""}
     <section><h2>History</h2>${S.log.map(w => `<details data-id="h-${esc(w.id)}" class="past ${colourOf(w.sessionId)}"><summary><b>${esc(w.name)}</b> ${ukDate(w.date)}, ${w.mins} min</summary>
       ${w.ex.map(e => `<p><b>${esc(e.name)}</b><br>${e.sets.filter(s => s.d).map(s => esc(setText(e, s))).join(", ") || "Not done"}</p>`).join("")}
       <button class="small" data-a="editWorkout" data-k="${esc(w.id)}">Edit or delete</button></details>`).join("") || "<p>Finished workouts appear here.</p>"}</section>`;
@@ -35,10 +37,13 @@ function exercises() {
     ${finder()}<div id="results">${exerciseList()}</div><button class="big" data-a="newExercise">Create an exercise</button>`;
 }
 
+const kinds = () => segments("making", [["workout", "Workout"], ["programme", "Programme"]], UI.making);
+
 function create() {
   const f = UI.form, c = f.mode === "circuit", lib = library(), changed = f.builtIn && S.templates.some(t => t.id === f.id);
   const num = (k, t) => `<label>${t}<input inputmode="numeric" data-form="${k}" value="${esc(f[k])}"></label>`;
-  return `<h1>${f.id ? `Edit ${esc(f.name || "workout")}` : "New workout"}</h1>
+  if (UI.making === "programme") return `<h1>${UI.prog.id ? `Edit ${esc(UI.prog.name || "programme")}` : "New programme"}</h1>${UI.prog.id ? "" : kinds()}${programmeForm()}`;
+  return `<h1>${f.id ? `Edit ${esc(f.name || "workout")}` : "New workout"}</h1>${f.id ? "" : kinds()}
     ${f.id ? "<p>Past workouts keep what they had at the time.</p>" : `<label>Copy an existing workout<select data-copy><option value="">Start from blank</option>${options(allSessions().map(t => [t.id, t.name]))}</select></label>`}
     <label>Name<input data-form="name" maxlength="60" value="${esc(f.name)}"></label>${segments("formMode", Object.entries(KINDS), f.mode)}
     <div class="trio">${num("count", c ? "Rounds" : "Sets each")}${num("rest", "Rest, secs")}${c ? num("roundRest", "Between rounds") : ""}</div>
@@ -47,7 +52,8 @@ function create() {
       ${f.ex.length ? "<p>Targets can be a number or a range, such as 8-12.</p>" : ""}</section>
     <p class="error" role="alert">${esc(f.msg)}</p><button class="big go" data-a="saveSession">${f.id ? "Save changes" : "Save workout"}</button>
     <button class="big" data-a="clearForm">${f.id ? "Cancel" : "Clear"}</button>
-    ${changed ? twice("deleteSession", f.id, "Go back to the original", "Tap again to undo your changes", "big plain") : f.id && !f.builtIn ? twice("deleteSession", f.id, "Delete this workout", "Tap again to delete. Its history is kept.", "big plain") : ""}
+    ${changed ? twice("deleteSession", f.id, "Go back to the original", "Tap again to undo your changes", "big plain") : ""}
+    ${f.builtIn ? twice("hideSession", f.id, "Remove this workout", "Tap again to remove. Its history is kept.", "big plain") : f.id ? twice("deleteSession", f.id, "Delete this workout", "Tap again to delete. Its history is kept.", "big plain") : ""}
     <section><h2>Add exercises</h2>${finder()}<div id="results">${exerciseList()}</div><button class="big" data-a="newExercise">Create an exercise</button></section>`;
 }
 

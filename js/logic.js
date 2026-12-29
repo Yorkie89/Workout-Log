@@ -102,9 +102,9 @@ export function totals(w) {
 /** That week's workouts, oldest first. */
 export const inWeek = (log, start) => log.filter(w => +monday(fromIso(w.date)) === +start).reverse();
 
-/** The session to suggest: the favourite (or built-in) one done longest ago. */
+/** The session to suggest: of the favourites, or built-in ones, or all, the one done longest ago. */
 export function nextSession(sessions, fav, log) {
-  const pool = sessions.filter(t => fav[t.id]), list = pool.length ? pool : sessions.filter(t => t.builtIn);
+  const pool = sessions.filter(t => fav[t.id]), builtIn = sessions.filter(t => t.builtIn), list = pool.length ? pool : builtIn.length ? builtIn : sessions;
   const last = t => log.find(w => w.sessionId === t.id)?.startedAt ?? 0;
   return [...list].sort((a, b) => last(a) - last(b))[0];
 }

@@ -1,21 +1,26 @@
 // What the app knows (S), what the screen is showing (UI), and the only functions that save.
 import { CATEGORIES, EQUIPMENT, EXERCISES, SESSIONS } from "./data.js";
 import { readAll, readOne, write } from "./store.js";
+import { progress } from "./programme.js";
+import { WEEK_TARGET } from "./config.js";
 
 /** Saved on the device. */
 export const S = {
   active: null, log: [], templates: [], exercises: {}, cats: [], fav: {}, lastBackup: 0,
+  hidden: [],                                          // ids of built-in sessions the user removed
+  programmes: { list: [], active: null },              // see programme.js. active = id of the one being followed
   equipment: { on: true, have: {}, custom: [] },       // have: { id: "weights or notes" }
   prefs: { sound: true, awake: true, theme: "dark" },  // for this device only
   cloud: null,                                         // Dropbox: see cloud.js
 };
 
 export const blankForm = () => ({ id: null, builtIn: false, name: "", mode: "standard", count: "3", rest: "60", roundRest: "90", ex: [], msg: "" });
+export const blankProgramme = () => ({ id: null, name: "", items: [], days: [], perWeek: "", weeks: "", msg: "" });
 /** Screen only: forgotten when the app closes. */
 export const UI = {
-  tab: 0, page: "", filters: [], search: "", canDo: false, newCat: "", newKit: "", open: new Set(), ask: "", notice: "",
+  tab: 0, page: "", filters: [], kit: [], search: "", canDo: false, newCat: "", newKit: "", open: new Set(), ask: "", notice: "",
   dashView: 0, dashWorkout: "", dashExercise: "", demo: false, workoutFilter: "all", summary: null,
-  form: blankForm(), exForm: null, editing: null, finishing: false,
+  form: blankForm(), making: "workout", prog: blankProgramme(), exForm: null, editing: null, finishing: false,
   images: {}, saveFailed: false, updateReady: false, quick: null, code: "", cloudMsg: "", cloudBusy: false, cloudFound: null,
   backup: { pictures: true, pass: "", pass2: "", file: null, msg: "" },
   restore: { found: null, locked: null, pass: "", msg: "" },
@@ -42,6 +47,8 @@ export async function load() {
     S.cats = meta.cats ?? [];
     S.fav = meta.fav ?? {};
     S.lastBackup = meta.lastBackup ?? 0;
+    S.hidden = meta.hidden ?? [];
+    S.programmes = meta.programmes ?? { list: [], active: null };
     S.equipment = meta.equipment ?? { on: true, have: {}, custom: [] };
     S.prefs = { sound: true, awake: true, theme: "dark", ...meta.prefs };
     S.cloud = meta.cloud ?? null;
@@ -59,7 +66,7 @@ export const onChange = fn => { afterChange = fn; };
 export const changeCount = () => kept;
 let kept = 0; // counts changes that belong in a backup
 
-const inRecords = o => ["workouts", "templates", "exercises"].includes(o.store) || (o.store === "meta" && ["cats", "fav", "equipment"].includes(o.put?.id));
+const inRecords = o => ["workouts", "templates", "exercises"].includes(o.store) || (o.store === "meta" && ["cats", "fav", "equipment", "hidden", "programmes"].includes(o.put?.id));
 
 /** Save in order. Resolves true or false; a failure also shows a banner. */
 export function commit(ops) {
@@ -96,14 +103,28 @@ export function library() {
 }
 export const allCats = () => [...CATEGORIES, ...S.cats];
 /** Built-in sessions (with the user's edits, if any), then their own. */
-export const allSessions = () => [
+const everySession = () => [
   ...SESSIONS.map(t => S.templates.find(x => x.id === t.id) ?? t),
   ...S.templates.filter(t => !SESSIONS.some(x => x.id === t.id)),
 ];
-/** Each session keeps one of the four plate colours. */
+/** The same, without built-in ones the user has removed. */
+export const allSessions = () => everySession().filter(t => !S.hidden.includes(t.id));
+/** Each session keeps one of the four plate colours, even in history after it is removed. */
 export function colourOf(sessionId) {
-  const i = allSessions().findIndex(t => t.id === sessionId);
+  const i = everySession().findIndex(t => t.id === sessionId);
   return i < 0 ? "c-none" : `c${i % 4}`;
+}
+
+/* ---------- programmes ---------- */
+export const activeProgramme = () => S.programmes.list.find(p => p.id === S.programmes.active) ?? null;
+export const programmeProgress = p => progress(p, S.log, allSessions().map(t => t.id));
+/** Workouts that fill the bar each week. */
+export const weekTarget = () => activeProgramme()?.perWeek ?? WEEK_TARGET;
+/** Save the list and which one is followed together. */
+export async function saveProgrammes(list, active) {
+  const value = { list, active };
+  if (!await commit([meta("programmes", value)])) return false;
+  S.programmes = value; return true;
 }
 
 /* ---------- equipment: advice only, it never stops an exercise ---------- */
@@ -117,10 +138,15 @@ export function missing(x) {
   return allEquipment().filter(q => x.needs.includes(q.id) && !have.has(q.id)).map(q => q.name);
 }
 
+/** Equipment that at least one exercise uses, for filtering. */
+export const equipmentInUse = () => { const used = new Set(Object.values(library()).flatMap(e => e.needs ?? [])); return allEquipment().filter(q => used.has(q.id) || q.covers?.some(id => used.has(id))); };
+/** Does this exercise use the equipment? An adjustable bench also finds flat bench exercises. */
+const uses = (x, id) => id === "none" ? !x.needs?.length : [id, ...(EQUIPMENT.find(q => q.id === id)?.covers ?? [])].some(i => x.needs?.includes(i));
+
 export function filteredExercises() {
   const words = UI.search.toLowerCase().split(/\s+/).filter(Boolean);
   return Object.values(library())
-    .filter(e => UI.filters.every(c => e.cats.includes(c)) && (!UI.canDo || !missing(e).length)
+    .filter(e => UI.filters.every(c => e.cats.includes(c)) && UI.kit.every(id => uses(e, id)) && (!UI.canDo || !missing(e).length)
       && words.every(w => `${e.name} ${e.cats.join(" ")}`.toLowerCase().includes(w)))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

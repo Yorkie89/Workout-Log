@@ -16,7 +16,7 @@ async function key(pass, salt, iterations) {
 /** Everything worth keeping. Settings for this device and the Dropbox sign-in are left out. */
 export const recordsBody = () => ({
   app: APP, format: FORMAT, created: new Date().toISOString(), pictures: false,
-  data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images: [], cats: S.cats, fav: S.fav, equipment: S.equipment },
+  data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images: [], cats: S.cats, fav: S.fav, equipment: S.equipment, hidden: S.hidden, programmes: S.programmes },
 });
 export async function makeBackup({ pictures = true, pass = "" } = {}) {
   const body = recordsBody(), { created } = body;
@@ -71,6 +71,12 @@ function cleanWorkout(w) {
 /** Version 1.0 kept only ids; later versions keep a target for each exercise. */
 export const cleanList = v => arr(v).map(x => typeof x === "string" ? { id: str(x), target: "" } : { id: str(x?.id), target: target(x?.target) }).filter(x => x.id);
 
+const cleanProgramme = p => ({
+  id: str(p?.id), name: str(p?.name, 60) || "Programme", items: ids(p?.items), perWeek: whole(p?.perWeek, 1, 7, 4), weeks: whole(p?.weeks, 0, 104, 0),
+  days: [...new Set(arr(p?.days).filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort(), startedAt: num(p?.startedAt) ?? 0, from: num(p?.from) ?? 0, before: whole(p?.before, 0, 1e5, 0),
+  skips: arr(p?.skips).map(s => ({ at: num(s?.at) ?? 0, sessionId: str(s?.sessionId) })), created: num(p?.created) ?? 0,
+});
+
 export function check(f) {
   const d = f.data;
   need(d && Array.isArray(d.workouts), "no records found");
@@ -90,6 +96,8 @@ export function check(f) {
     images: arr(d.images).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id),
     cats: arr(d.cats).map(c => str(c, 30)).filter(Boolean),
     fav: Object.fromEntries(Object.entries(d.fav ?? {}).filter(([, v]) => v === true)),
+    hidden: ids(d.hidden),
+    programmes: { list: arr(d.programmes?.list).map(cleanProgramme).filter(p => p.id), active: str(d.programmes?.active) || null },
     equipment: d.equipment ? cleanEquipment(d.equipment) : null, // older backups have none
   };
 }
@@ -106,6 +114,9 @@ export async function restore(b, replace) {
     added[store] = items.length;
   }
   ops.push(meta("cats", replace ? b.cats : [...new Set([...S.cats, ...b.cats])]), meta("fav", replace ? b.fav : { ...b.fav, ...S.fav }));
+  ops.push(meta("hidden", replace ? b.hidden : [...new Set([...S.hidden, ...b.hidden])]));
+  const mineP = S.programmes, theirs = b.programmes;
+  ops.push(meta("programmes", replace ? theirs : { list: [...mineP.list, ...theirs.list.filter(x => !mineP.list.some(y => y.id === x.id))], active: mineP.active ?? theirs.active }));
   const q = b.equipment, mine = S.equipment;
   if (q) ops.push(meta("equipment", replace ? q : { on: mine.on, have: { ...q.have, ...mine.have }, custom: [...mine.custom, ...q.custom.filter(x => !mine.custom.some(y => y.id === x.id))] }));
   if (!await commit(ops)) return null;
