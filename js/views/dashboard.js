@@ -84,7 +84,8 @@ function byWorkout(log, weights) {
 function byExercise(log, weights) {
   const names = new Map(log.flatMap(w => w.ex.filter(e => e.sets.some(s => s.d)).map(e => [e.id, e.name])).reverse()), last = log[0];
   if (!names.has(UI.dashExercise)) UI.dashExercise = last.ex.find(e => e.sets.some(s => s.d))?.id;
-  const h = history(UI.dashExercise, log), show = v => v ?? "–", e = h.at(-1).e;
+  const h = history(UI.dashExercise, log), show = v => v ?? "–", e = h.at(-1)?.e;
+  if (!e) return "<p>No finished sets yet.</p>";
   return `<label class="hide" for="de">Exercise</label><select id="de" data-pick="dashExercise">${options([...names].sort((a, b) => a[1].localeCompare(b[1])), UI.dashExercise)}</select>
     ${progressChart(UI.dashExercise, h, log, weights)}<p>${esc(feedback(h))}</p>
     <div class="scroll"><table><tr><th>Date</th><th>${e.assist ? "Assist kg" : "Top kg"}</th><th>Best reps</th><th>Secs</th><th>Sets</th></tr>

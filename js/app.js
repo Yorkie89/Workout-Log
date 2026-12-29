@@ -19,6 +19,7 @@ import { readChart } from "./views/trend.js";
 const app = document.getElementById("app"), timerBar = document.getElementById("timer");
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isInstalled = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const top_ = window.top;
 let storageText = "", loadError = null, ready = false;
 
 /* ---------- drawing ---------- */
@@ -41,7 +42,12 @@ function draw() {
   waitingDraw = false;
   // Keep opened details open, and keep keyboard and VoiceOver focus on the button just used.
   const open = [...app.querySelectorAll("details[open][data-id]")].map(d => d.dataset.id), f = document.activeElement?.closest?.("button[data-a]")?.dataset;
-  app.innerHTML = banner() + screen();
+  let page;
+  try { page = screen(); } catch (err) {
+    console.error(err);
+    page = `<h1>Spotter</h1><div class="note" role="alert"><h2>This screen couldn’t be shown</h2><p>Your records are safe. You can still use the rest of the app, and make a backup.</p><button class="big go" data-a="tab" data-k="1">Go to Workouts</button><button class="big" data-a="escape">Go to Backup</button></div>`;
+  }
+  app.innerHTML = banner() + page;
   open.forEach(id => app.querySelector(`details[data-id="${CSS.escape(id)}"]`)?.setAttribute("open", ""));
   if (f) [...app.querySelectorAll(`button[data-a="${f.a}"]`)].find(b => ["i", "j", "k"].every(k => b.dataset[k] === f[k]))?.focus({ preventScroll: true });
   tick(); keepAwake(); getBackupReady();
@@ -131,7 +137,9 @@ function removeLast(sets, no, key, apply) {
 /* ---------- actions: one per data-a value. b = the button's data ---------- */
 const actions = {
   // Moving round
-  tab: b => { if (UI.tab === 3 && +b.k !== 3) { if (UI.form.id) UI.form = blankForm(); if (UI.prog.id) UI.prog = blankProgramme(); } UI.tab = +b.k; UI.filters = []; UI.kit = []; UI.search = ""; UI.page = ""; top(); },
+  escape: () => { UI.editing = UI.exForm = UI.summary = null; UI.page = "backup"; top(); },
+  welcome: () => { S.prefs.welcomed = true; return savePrefs(); },
+  tab: b => { UI.editing = UI.summary = null; if (UI.tab === 3 && +b.k !== 3) { if (UI.form.id) UI.form = blankForm(); if (UI.prog.id) UI.prog = blankProgramme(); } UI.tab = +b.k; UI.filters = []; UI.kit = []; UI.search = ""; UI.page = ""; top(); },
   page: async b => {
     UI.from = UI.page; UI.page = b.k; UI.backup = { pictures: true, pass: "", pass2: "", file: null, msg: "" }; UI.restore = { found: null, locked: null, pass: "", msg: "" }; describeStorage(); top();
     if (b.k === "share") UI.share = blankShare();
@@ -360,6 +368,7 @@ const actions = {
   makeBackup: async () => {
     const b = UI.backup;
     if (!b.pass) { b.msg = "Type a password first."; return; }
+    if (b.pass.length < 8) { b.msg = "Use at least 8 characters. A few random words work well."; return; }
     if (b.pass !== b.pass2) { b.msg = "The two passwords don’t match."; return; }
     try { b.file = await makeBackup(b); b.msg = ""; b.pass = b.pass2 = ""; } catch (err) { console.error(err); b.msg = "The backup couldn’t be made. Try again without pictures."; }
   },
@@ -522,6 +531,8 @@ async function describeStorage() {
 /* ---------- starting up and staying in step ---------- */
 async function start() {
   if (document.documentElement.dataset.preview) memory.only = true;
+  // Refuse to run inside someone else's page, where taps could be hijacked.
+  else if (self !== top_) { app.innerHTML = "<h1>Spotter</h1><p>Open Spotter at its own address to use it.</p>"; return; }
   try { await load(); loadError = null; ready = true; applyTheme(); cloud.schedule(1500); } catch (err) { console.error(err); loadError = err; }
 }
 /** Pick up anything saved in another tab. Redraws only if something changed, so an open file picker isn't disturbed. */
@@ -547,5 +558,5 @@ async function offline() {
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
-start().then(() => { draw(); setInterval(tick, 200); });
+start().then(() => { if (!ready && !loadError) return; draw(); setInterval(tick, 200); });
 offline().catch(err => console.warn("Offline use is not available:", err));

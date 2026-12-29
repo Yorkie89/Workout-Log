@@ -33,6 +33,7 @@ export async function makeBackup({ pictures = true, pass = "" } = {}) {
 /* ---------- reading a file. Nothing in it is trusted until it has been checked ---------- */
 export class BackupError extends Error {}
 export function readFile(text) {
+  if (text.length > MAX_FILE) throw new BackupError("That file is too big to be a Spotter backup.");
   let f;
   try { f = JSON.parse(text); } catch { throw new BackupError("That file isn’t a Spotter backup, or it is damaged."); }
   if (f?.app === "spotter-share") throw new BackupError("That is a shared file, not a backup. To add it, go to Settings, then Share and import.");
@@ -49,7 +50,12 @@ export async function unlock(f, pass) {
   return readFile(text);
 }
 
-export const str = (v, max = 200) => typeof v === "string" ? v.slice(0, max) : "";
+// Drops hidden characters: control codes, and the ones that can make text read backwards to disguise it.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+export const str = (v, max = 200) => typeof v === "string" ? v.replace(HIDDEN, "").slice(0, max) : "";
+/** A real date between 2000 and 2100. */
+const isDate = v => /^20\d{2}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
+const MAX_FILE = 1e8;
 const num = v => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 export const whole = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
 export const arr = v => Array.isArray(v) ? v : [];
@@ -63,11 +69,11 @@ const ids = v => arr(v).map(x => str(x)).filter(Boolean);
 const target = v => /^\d{1,3}(–\d{1,3})?$/.test(v) ? v : "";
 const cleanEquipment = q => ({ on: q?.on !== false, have: Object.fromEntries(Object.entries(q?.have ?? {}).map(([k, v]) => [str(k), str(v)])), custom: arr(q?.custom).map(x => ({ id: str(x?.id), name: str(x?.name, 40) })).filter(x => x.id && x.name) });
 function cleanWorkout(w) {
-  need(str(w?.id) && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.ex), "a workout");
+  need(str(w?.id) && isDate(w.date) && Array.isArray(w.ex), "a workout");
   return {
     id: str(w.id), sessionId: str(w.sessionId), name: str(w.name) || "Workout", mode: oneOf(w.mode, ["standard", "circuit"]), rounds: whole(w.rounds, 1, 99, 1),
     startedAt: num(w.startedAt) ?? 0, date: w.date, mins: num(w.mins) ?? 0, savedAt: num(w.savedAt) ?? 0,
-    ex: w.ex.map(e => ({ ...cleanExercise(e), assist: !!e.assist, sets: arr(e.sets).map(s => ({ no: whole(s.no, 1, 99, 1), side: ["L", "R"].includes(s.side) ? s.side : "", kg: num(s.kg), r: num(s.r), sec: num(s.sec), d: !!s.d })) })),
+    ex: w.ex.slice(0, 100).map(e => ({ ...cleanExercise(e), assist: !!e.assist, sets: arr(e.sets).slice(0, 200).map(s => ({ no: whole(s.no, 1, 99, 1), side: ["L", "R"].includes(s.side) ? s.side : "", kg: num(s.kg), r: num(s.r), sec: num(s.sec), d: !!s.d })) })),
   };
 }
 /** Version 1.0 kept only ids; later versions keep a target for each exercise. */
@@ -101,7 +107,7 @@ export function check(f) {
     cats: arr(d.cats).map(c => str(c, 30)).filter(Boolean),
     fav: Object.fromEntries(Object.entries(d.fav ?? {}).filter(([, v]) => v === true)),
     hidden: ids(d.hidden),
-    weights: arr(d.weights).filter(w => /^\d{4}-\d{2}-\d{2}$/.test(w?.date) && w.kg >= 20 && w.kg <= 400).map(w => ({ date: w.date, kg: w.kg })).sort((x, y) => x.date.localeCompare(y.date)),
+    weights: arr(d.weights).filter(w => isDate(w?.date) && w.kg >= 20 && w.kg <= 400).map(w => ({ date: w.date, kg: w.kg })).sort((x, y) => x.date.localeCompare(y.date)),
     programmes: { list: arr(d.programmes?.list).map(cleanProgramme).filter(p => p.id), active: str(d.programmes?.active) || null },
     equipment: d.equipment ? cleanEquipment(d.equipment) : null, // older backups have none
   };

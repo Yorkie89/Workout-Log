@@ -59,12 +59,14 @@ export function results(drawOne) {
   return `<p class="count" role="status">${plural(list.length, "exercise")}</p>${list.map(drawOne).join("") || "<p>Nothing matches. Try fewer filters or a shorter search.</p>"}`;
 }
 
+/** The real site a link opens, so a shared one can't pretend to be somewhere else. */
+const siteOf = url => { try { return new URL(url).hostname.replace(/^(www|m)\./, ""); } catch { return "another site"; } };
 /** Categories, pictures and video for one exercise, shown under its name. */
 export function exerciseInfo(x) {
   const imgs = UI.images[x.id] ?? [];
   return `<div class="info">${x.how ? `<p class="how">${esc(x.how)}</p>` : ""}<p>${esc(x.cats?.join(", ") || "No categories")}</p>${x.tip ? `<p>${esc(x.tip)}</p>` : ""}
     ${imgs.map((src, i) => `<img src="${esc(src)}" alt="${esc(x.name)}, picture ${i + 1}">`).join("")}
-    ${x.url ? `<p><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Watch the video</a> (needs internet)</p>` : ""}
+    ${x.url ? `<p><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Watch the video</a> on ${esc(siteOf(x.url))} (needs internet)</p>` : ""}
     ${!x.url && !imgs.length ? "<p>No pictures or video yet.</p>" : ""}
-    <button class="small" data-a="editExercise" data-k="${esc(x.id)}">Edit exercise</button>${S.exercises[x.id] && !S.active && !UI.editing ? ` <button class="small" data-a="shareOne" data-j="exercises" data-k="${esc(x.id)}">Share</button>` : ""}</div>`;
+    ${S.exercises[x.id]?.from ? "<p>Added from a shared file, so check it before relying on it.</p>" : ""}<button class="small" data-a="editExercise" data-k="${esc(x.id)}">Edit exercise</button>${S.exercises[x.id] && !S.active && !UI.editing ? ` <button class="small" data-a="shareOne" data-j="exercises" data-k="${esc(x.id)}">Share</button>` : ""}</div>`;
 }

@@ -97,7 +97,7 @@ export function saveBackupTime() { S.lastBackup = Date.now(); return commit([met
 /* ---------- lookups ---------- */
 /** Built-in exercises with the user's changes on top, plus their own. */
 export function library() {
-  const all = Object.fromEntries(EXERCISES.map(e => [e.id, e]));
+  const all = Object.assign(Object.create(null), Object.fromEntries(EXERCISES.map(e => [e.id, e])));
   for (const e of Object.values(S.exercises)) {
     if (all[e.id]) all[e.id] = { ...all[e.id], ...e };
     else if (e.custom) all[e.id] = e;

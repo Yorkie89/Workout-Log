@@ -1,6 +1,6 @@
 // Keeps a copy of the app's own files so it opens without internet. It never touches your records.
 // Change VERSION here AND in js/config.js for every release. List any new file below.
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 const PREFIX = "workout-log-files-", CACHE = PREFIX + VERSION;
 const FILES = [
   "./", "./manifest.webmanifest", "./css/app.css",
