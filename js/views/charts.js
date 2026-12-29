@@ -1,4 +1,5 @@
 // Weight and reps on two axes, grouped by date and set.
+import { needsKg } from "../logic.js";
 import { esc, ukDate } from "../util.js";
 
 export function exerciseChart(full) {
@@ -31,7 +32,7 @@ export function exerciseChart(full) {
     });
     g += text(x0 + gw / 2, 199, ukDate(d.date).slice(0, 5));
   });
-  const each = e.type === "w" && e.count > 1 ? " each" : "", kgName = e.assist ? "Assistance, kg (left, lower is better)" : `Weight, kg${each} (left)`;
+  const each = needsKg(e) && e.count > 1 ? " each" : "", kgName = e.assist ? "Assistance, kg (left, lower is better)" : `Weight, kg${each} (left)`;
   const say = s => (s.kg ? `${s.kg} kg${each} × ` : "") + s.v + (timed ? " s" : "");
   return `<div class="key">${hasKg ? `<span><i class="kg"></i>${kgName}</span>` : ""}<span><i class="rep"></i>${unit} (right)</span></div>
     <svg class="chart" viewBox="0 0 352 206" role="img" aria-label="${kgName} and ${unit} for each set by date">${g}</svg>

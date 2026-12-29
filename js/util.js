@@ -13,6 +13,9 @@ export const fromIso = iso => { const [y, m, d] = iso.split("-").map(Number); re
 export const ukDate = iso => iso.split("-").reverse().join("/");
 export const monday = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7);
 
+/** The Monday of a date's week, as text. */
+export const inWeekKey = iso => isoDate(monday(fromIso(iso)));
+
 /** Seconds as m:ss, or h:mm:ss for long workouts. */
 export const clock = s => s >= 3600
   ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`

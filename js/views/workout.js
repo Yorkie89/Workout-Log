@@ -1,11 +1,11 @@
 // Logging screen, also used to correct a past workout.
 import { S, UI, colourOf, library } from "../state.js";
-import { elapsedText, feedback, history, isComplete, lastSet, review, totals, withLast } from "../logic.js";
+import { elapsedText, needsKg, feedback, history, isComplete, lastSet, review, totals, withLast } from "../logic.js";
 import { esc, fromIso, monday, plural } from "../util.js";
 import { exerciseInfo, icon, needs, toggle, twice, weekBar } from "./parts.js";
 import { nextLine } from "./programme.js";
 
-const kgLabel = e => e.type === "w" ? (e.count > 1 ? "kg each" : "kg") : e.assist ? "Assist kg" : "Added kg";
+const kgLabel = e => needsKg(e) ? (e.count > 1 ? "kg each" : "kg") : e.assist ? "Assist kg" : "Added kg";
 export const greyFor = (w, e, s) => w.showLast && w === S.active ? lastSet(e, s, w.sessionId, S.log) : null;
 export const canTick = (w, e, s) => isComplete(e, withLast(e, s, greyFor(w, e, s)));
 
@@ -13,7 +13,7 @@ function row(w, e, s, i, j, label) {
   const grey = greyFor(w, e, s), who = `${e.name}, ${s.side ? { L: "left", R: "right" }[s.side] + ", " : ""}set ${s.no}`;
   const box = (f, text) => `<label class="f">${text}<input inputmode="${f === "kg" ? "decimal" : "numeric"}" autocomplete="off" data-i="${i}" data-j="${j}" data-f="${f}"
     value="${esc(s[f])}" placeholder="${esc(grey?.[f] ?? "")}" aria-label="${esc(`${text}, ${who}`)}"></label>`;
-  return `<div class="set"><span>${label}</span>${e.type === "t" ? box("sec", "Seconds") : box("kg", kgLabel(e)) + box("r", "Reps")}
+  return `<div class="set"><span>${label}</span>${e.type === "t" ? (e.load ? box("kg", kgLabel(e)) : "") + box("sec", "Seconds") : box("kg", kgLabel(e)) + box("r", "Reps")}
     <button class="tick" data-a="tick" data-i="${i}" data-j="${j}" aria-pressed="${s.d}" aria-label="${esc(`Done: ${who}`)}" ${s.d || canTick(w, e, s) ? "" : "disabled"}>${icon("check")}</button></div>`;
 }
 

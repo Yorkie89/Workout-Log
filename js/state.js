@@ -7,20 +7,22 @@ import { WEEK_TARGET } from "./config.js";
 /** Saved on the device. */
 export const S = {
   active: null, log: [], templates: [], exercises: {}, cats: [], fav: {}, lastBackup: 0,
+  weights: [],                                         // body weight: { date, kg }, oldest first, one a day
   hidden: [],                                          // ids of built-in sessions the user removed
   programmes: { list: [], active: null },              // see programme.js. active = id of the one being followed
   equipment: { on: true, have: {}, custom: [] },       // have: { id: "weights or notes" }
-  prefs: { sound: true, awake: true, theme: "dark" },  // for this device only
+  prefs: { sound: true, awake: true, theme: "dark", range: "recent" },  // for this device only
   cloud: null,                                         // Dropbox: see cloud.js
 };
 
 export const blankForm = () => ({ id: null, builtIn: false, name: "", mode: "standard", count: "3", rest: "60", roundRest: "90", ex: [], msg: "" });
+export const blankShare = (side = "send") => ({ side, pick: { exercises: new Set(), templates: new Set(), programmes: new Set() }, pictures: false, file: null, inFile: null, take: { exercises: new Set(), templates: new Set(), programmes: new Set() }, msg: "" });
 export const blankProgramme = () => ({ id: null, name: "", items: [], days: [], perWeek: "", weeks: "", msg: "" });
 /** Screen only: forgotten when the app closes. */
 export const UI = {
   tab: 0, page: "", filters: [], kit: [], search: "", canDo: false, newCat: "", newKit: "", open: new Set(), ask: "", notice: "",
-  dashView: 0, dashWorkout: "", dashExercise: "", demo: false, workoutFilter: "all", summary: null,
-  form: blankForm(), making: "workout", prog: blankProgramme(), exForm: null, editing: null, finishing: false,
+  dashView: 0, overall: "strength", weigh: { date: "", kg: "", msg: "" }, dashWorkout: "", dashExercise: "", demo: false, workoutFilter: "all", summary: null,
+  form: blankForm(), making: "workout", prog: blankProgramme(), share: blankShare(), exForm: null, editing: null, finishing: false,
   images: {}, saveFailed: false, updateReady: false, quick: null, code: "", cloudMsg: "", cloudBusy: false, cloudFound: null,
   backup: { pictures: true, pass: "", pass2: "", file: null, msg: "" },
   restore: { found: null, locked: null, pass: "", msg: "" },
@@ -48,9 +50,10 @@ export async function load() {
     S.fav = meta.fav ?? {};
     S.lastBackup = meta.lastBackup ?? 0;
     S.hidden = meta.hidden ?? [];
+    S.weights = meta.weights ?? [];
     S.programmes = meta.programmes ?? { list: [], active: null };
     S.equipment = meta.equipment ?? { on: true, have: {}, custom: [] };
-    S.prefs = { sound: true, awake: true, theme: "dark", ...meta.prefs };
+    S.prefs = { sound: true, awake: true, theme: "dark", range: "recent", ...meta.prefs };
     S.cloud = meta.cloud ?? null;
     return;
   }
@@ -66,7 +69,7 @@ export const onChange = fn => { afterChange = fn; };
 export const changeCount = () => kept;
 let kept = 0; // counts changes that belong in a backup
 
-const inRecords = o => ["workouts", "templates", "exercises"].includes(o.store) || (o.store === "meta" && ["cats", "fav", "equipment", "hidden", "programmes"].includes(o.put?.id));
+const inRecords = o => ["workouts", "templates", "exercises"].includes(o.store) || (o.store === "meta" && ["cats", "fav", "equipment", "hidden", "programmes", "weights"].includes(o.put?.id));
 
 /** Save in order. Resolves true or false; a failure also shows a banner. */
 export function commit(ops) {
@@ -103,7 +106,7 @@ export function library() {
 }
 export const allCats = () => [...CATEGORIES, ...S.cats];
 /** Built-in sessions (with the user's edits, if any), then their own. */
-const everySession = () => [
+export const everySession = () => [
   ...SESSIONS.map(t => S.templates.find(x => x.id === t.id) ?? t),
   ...S.templates.filter(t => !SESSIONS.some(x => x.id === t.id)),
 ];

@@ -2,6 +2,7 @@
 import { S, UI, allCats, allEquipment, allSessions, colourOf, library, missing } from "../state.js";
 import { SESSIONS } from "../data.js";
 import { APP_NAME } from "../config.js";
+import { needsKg } from "../logic.js";
 import { esc, plural, ukDate } from "../util.js";
 import { KINDS, categoryPicker, exerciseInfo, finder, icon, needs, options, pick, results, segments, twice } from "./parts.js";
 import { dashboard } from "./dashboard.js";
@@ -10,7 +11,7 @@ import { programmeForm, programmeList } from "./programme.js";
 const TABS = [["Dashboard", "home"], ["Workouts", "workouts"], ["Exercises", "exercises"], ["Create", "create"]];
 
 const setText = (e, s) => {
-  const kg = s.kg === null || (!s.kg && e.type !== "w") ? "" : e.assist ? `${s.kg} kg assist` : `${s.kg} kg${e.type === "w" && e.count > 1 ? " each" : ""}`;
+  const kg = s.kg === null || (!s.kg && e.type !== "w") ? "" : e.assist ? `${s.kg} kg assist` : `${s.kg} kg${needsKg(e) && e.count > 1 ? " each" : ""}`;
   return [s.side, kg, s.r !== null && e.type !== "t" && `${s.r} reps`, e.type === "t" && s.sec !== null && `${s.sec} s`].filter(Boolean).join(" ");
 };
 
@@ -52,6 +53,7 @@ function create() {
       ${f.ex.length ? "<p>Targets can be a number or a range, such as 8-12.</p>" : ""}</section>
     <p class="error" role="alert">${esc(f.msg)}</p><button class="big go" data-a="saveSession">${f.id ? "Save changes" : "Save workout"}</button>
     <button class="big" data-a="clearForm">${f.id ? "Cancel" : "Clear"}</button>
+    ${f.id && (changed || !f.builtIn) ? `<button class="big plain" data-a="shareOne" data-j="templates" data-k="${esc(f.id)}">Share this workout</button>` : ""}
     ${changed ? twice("deleteSession", f.id, "Go back to the original", "Tap again to undo your changes", "big plain") : ""}
     ${f.builtIn ? twice("hideSession", f.id, "Remove this workout", "Tap again to remove. Its history is kept.", "big plain") : f.id ? twice("deleteSession", f.id, "Delete this workout", "Tap again to delete. Its history is kept.", "big plain") : ""}
     <section><h2>Add exercises</h2>${finder()}<div id="results">${exerciseList()}</div><button class="big" data-a="newExercise">Create an exercise</button></section>`;
@@ -61,12 +63,13 @@ export function exerciseEditor() {
   const f = UI.exForm, used = S.templates.filter(t => t.ex.some(x => x.id === f.id)).length;
   return `<h1>${f.isNew ? "New exercise" : esc(f.name || "Exercise")}</h1>
     ${f.own ? `<label>Name<input data-ex="name" maxlength="80" value="${esc(f.name)}"></label>
-      ${f.isNew ? `<label>Type<select data-ex="type">${options([["w", "Uses weights"], ["b", "Bodyweight reps"], ["a", "Bodyweight, can be assisted"], ["t", "Timed"]], f.type)}</select></label>` : ""}
+      ${f.isNew ? `<label>Type<select data-ex="type">${options([["w", "Uses weights"], ["b", "Bodyweight reps"], ["a", "Bodyweight, can be assisted"], ["t", "Timed"], ["c", "Timed, holding weights"]], f.type)}</select></label>` : ""}
       ${pick("exSide", "", `Log left and right separately: ${f.side ? "yes" : "no"}`, f.side, "big")}` : ""}
-    <label>Usual target, ${f.type === "t" ? "seconds" : "reps"}<input data-ex="target" autocomplete="off" value="${esc(f.target)}" placeholder="8-12"></label>
-    ${f.type === "w" ? `<h2>Weights held at once</h2>${segments("exCount", [[1, "One"], [2, "Two"]], f.count)}<p>Always log the weight of one dumbbell. With two, the total lifted is doubled.</p>` : ""}
+    <label>Usual target, ${"tc".includes(f.type) ? "seconds" : "reps"}<input data-ex="target" autocomplete="off" value="${esc(f.target)}" placeholder="8-12"></label>
+    ${"wc".includes(f.type) ? `<h2>Weights held at once</h2>${segments("exCount", [[1, "One"], [2, "Two"]], f.count)}<p>Always log the weight of one dumbbell. With two, both are counted.</p>` : ""}
     <h2>Equipment needed</h2><div class="chips">${allEquipment().map(q => pick("exNeeds", q.id, esc(q.name), f.needs.includes(q.id))).join("")}</div>
     <h2>Categories</h2>${categoryPicker(f.cats)}
+    ${f.own ? `<label>How to do it (optional)<textarea data-ex="how" rows="4" maxlength="1000">${esc(f.how)}</textarea></label>` : ""}
     <label>YouTube link<input type="url" data-ex="url" value="${esc(f.url)}" placeholder="https://"></label>
     <label>Add screenshots or photos<input type="file" accept="image/*" multiple data-pictures></label>
     ${f.imgs.map((s, q) => `<img src="${esc(s)}" alt="Picture ${q + 1}"><button class="small" data-a="removePicture" data-k="${q}">Remove picture</button>`).join("")}

@@ -4,7 +4,10 @@ import { EQUIPMENT } from "../data.js";
 import { APP_NAME, VERSION } from "../config.js";
 import { available } from "../cloud.js";
 import { esc, isoDate, plural, size, ukDate } from "../util.js";
+import { RANGES } from "../trends.js";
 import { icon, pick, segments, toggle, twice } from "./parts.js";
+import { weightChart } from "./dashboard.js";
+import { shareBody } from "./share.js";
 
 const day = ms => ukDate(isoDate(new Date(ms)));
 const when = ms => `${day(ms)} at ${new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
@@ -14,10 +17,24 @@ const go = (key, title, note) => `<button class="link" data-a="page" data-k="${k
 function settings(storage) {
   const n = Object.keys(S.equipment.have).length, p = S.prefs;
   return `${head("Settings", "")}${go("equipment", "My equipment", n ? plural(n, "item") : "Not set up")}
+    ${go("weight", "Body weight", S.weights.length ? `${S.weights.at(-1).kg} kg on ${ukDate(S.weights.at(-1).date)}` : "Optional")}
+    ${go("share", "Share and import", "Send or add exercises, workouts and programmes")}
     ${go("backup", "Backup", S.cloud ? S.cloud.state === "ok" ? "Automatic, to your Dropbox" : "Automatic backup has stopped" : `Last backup: ${S.lastBackup ? day(S.lastBackup) : "never"}`)}
     <section><h2>During a workout</h2>${toggle("pref", "sound", "Rest timer sound", p.sound, "Your iPhone must not be on silent.")}${toggle("pref", "awake", "Keep the screen on", p.awake, "The timer can’t sound while the phone is locked.")}</section>
     <section><h2>Appearance</h2>${segments("theme", [["dark", "Dark"], ["light", "Light"], ["auto", "Match phone"]], p.theme)}</section>
     <section><h2>About</h2><p>${APP_NAME} ${VERSION}. ${storage}</p><p>No account and no tracking. ${S.cloud ? "Your records are on this device and in your own Dropbox." : "Your records stay on this device."} The default sessions are not medical advice. If you have an injury or health condition, check with a professional first.</p></section>`;
+}
+
+const share = () => `${head("Share and import", UI.from === "settings" ? "settings" : "")}${shareBody()}`;
+
+function weight() {
+  const f = UI.weigh, list = S.weights, range = S.prefs.range === "recent" ? "3" : S.prefs.range;
+  return `${head("Body weight", UI.from === "settings" ? "settings" : "")}
+    <div class="pair"><label>Weight, kg<input inputmode="decimal" autocomplete="off" data-weigh="kg" value="${esc(f.kg)}" placeholder="${esc(list.at(-1)?.kg ?? "")}"></label><label>Date<input type="date" data-weigh="date" value="${esc(f.date || isoDate())}" max="${isoDate()}"></label></div>
+    <p class="error" role="alert">${esc(f.msg)}</p><button class="big go" data-a="saveWeight">Save weight</button>
+    ${list.length ? `<section>${segments("range", RANGES.slice(1), range)}${weightChart(list, range)}<p>It moves from day to day, so go by the trend line.</p></section>
+      <section><h2>All entries</h2>${[...list].reverse().map(w => `<div class="entry"><b>${w.kg} kg</b><span>${ukDate(w.date)}</span>${twice("deleteWeight", w.date, "Delete", "Tap again", "small plain")}</div>`).join("")}</section>`
+      : "<p>Weigh in as often or as rarely as you like. With it, pull-ups can show one line however much help you use.</p>"}`;
 }
 
 function equipment() {
@@ -31,7 +48,7 @@ function equipment() {
     <p>Then open an exercise, tap Edit exercise, and choose it under Equipment needed.</p></section>`;
 }
 
-const describe = b => `${plural(b.workouts.length, "recorded workout")}, ${plural(b.templates.length, "saved workout")}, ${plural(b.exercises.length, "changed exercise")}, ${b.pictures ? `pictures for ${plural(b.images.length, "exercise")}` : "no pictures"}`;
+const describe = b => `${plural(b.workouts.length, "recorded workout")}, ${plural(b.templates.length, "saved workout")}, ${plural(b.exercises.length, "changed exercise")}, ${b.weights.length ? `${plural(b.weights.length, "body weight entry").replace("entrys", "entries")}, ` : ""}${b.pictures ? `pictures for ${plural(b.images.length, "exercise")}` : "no pictures"}`;
 
 function cloudPanel() {
   const c = S.cloud, f = UI.cloudFound, msg = UI.cloudMsg ? `<p role="status">${esc(UI.cloudMsg)}</p>` : "";
@@ -68,4 +85,4 @@ function backup() {
     <section><h2>Restore</h2>${restorePanel()}<p role="alert">${esc(UI.restore.msg)}</p></section>`;
 }
 
-export const page = storage => ({ settings, equipment, backup })[UI.page](storage);
+export const page = storage => ({ settings, equipment, weight, share, backup })[UI.page](storage);

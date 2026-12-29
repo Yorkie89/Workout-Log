@@ -16,7 +16,7 @@ async function key(pass, salt, iterations) {
 /** Everything worth keeping. Settings for this device and the Dropbox sign-in are left out. */
 export const recordsBody = () => ({
   app: APP, format: FORMAT, created: new Date().toISOString(), pictures: false,
-  data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images: [], cats: S.cats, fav: S.fav, equipment: S.equipment, hidden: S.hidden, programmes: S.programmes },
+  data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images: [], cats: S.cats, fav: S.fav, equipment: S.equipment, hidden: S.hidden, programmes: S.programmes, weights: S.weights },
 });
 export async function makeBackup({ pictures = true, pass = "" } = {}) {
   const body = recordsBody(), { created } = body;
@@ -35,6 +35,7 @@ export class BackupError extends Error {}
 export function readFile(text) {
   let f;
   try { f = JSON.parse(text); } catch { throw new BackupError("That file isn’t a Spotter backup, or it is damaged."); }
+  if (f?.app === "spotter-share") throw new BackupError("That is a shared file, not a backup. To add it, go to Settings, then Share and import.");
   if (f?.app !== APP) throw new BackupError("That file isn’t a Spotter backup.");
   if (!(f.format <= FORMAT)) throw new BackupError("That backup was made by a newer version. Update the app, then try again.");
   return f;
@@ -48,15 +49,16 @@ export async function unlock(f, pass) {
   return readFile(text);
 }
 
-const str = (v, max = 200) => typeof v === "string" ? v.slice(0, max) : "";
+export const str = (v, max = 200) => typeof v === "string" ? v.slice(0, max) : "";
 const num = v => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
-const whole = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
-const arr = v => Array.isArray(v) ? v : [];
+export const whole = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
+export const arr = v => Array.isArray(v) ? v : [];
 const need = (ok, what) => { if (!ok) throw new BackupError(`The backup is damaged (${what}). Nothing was changed.`); };
-const oneOf = (v, list) => list.includes(v) ? v : list[0];
-const link = v => /^https?:\/\//.test(str(v, 2000)) ? str(v, 2000) : "";
+export const oneOf = (v, list) => list.includes(v) ? v : list[0];
+export const link = v => /^https?:\/\//.test(str(v, 2000)) ? str(v, 2000) : "";
 
-const cleanExercise = e => ({ id: str(e.id), name: str(e.name), type: oneOf(e.type, ["w", "b", "a", "t"]), target: str(e.target, 20) || "10", count: whole(e.count, 1, 2, 1), side: !!e.side });
+const extra = (k, v) => v ? { [k]: v } : {};
+export const cleanExercise = e => ({ id: str(e.id), name: str(e.name), type: oneOf(e.type, ["w", "b", "a", "t"]), target: str(e.target, 20) || "10", count: whole(e.count, 1, 2, 1), side: !!e.side, ...(e.load === true && e.type === "t" ? { load: true } : {}), ...extra("how", str(e.how, 1000)), ...extra("tip", str(e.tip, 300)), ...extra("from", str(e.from)) });
 const ids = v => arr(v).map(x => str(x)).filter(Boolean);
 const target = v => /^\d{1,3}(–\d{1,3})?$/.test(v) ? v : "";
 const cleanEquipment = q => ({ on: q?.on !== false, have: Object.fromEntries(Object.entries(q?.have ?? {}).map(([k, v]) => [str(k), str(v)])), custom: arr(q?.custom).map(x => ({ id: str(x?.id), name: str(x?.name, 40) })).filter(x => x.id && x.name) });
@@ -74,8 +76,10 @@ export const cleanList = v => arr(v).map(x => typeof x === "string" ? { id: str(
 const cleanProgramme = p => ({
   id: str(p?.id), name: str(p?.name, 60) || "Programme", items: ids(p?.items), perWeek: whole(p?.perWeek, 1, 7, 4), weeks: whole(p?.weeks, 0, 104, 0),
   days: [...new Set(arr(p?.days).filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort(), startedAt: num(p?.startedAt) ?? 0, from: num(p?.from) ?? 0, before: whole(p?.before, 0, 1e5, 0),
-  skips: arr(p?.skips).map(s => ({ at: num(s?.at) ?? 0, sessionId: str(s?.sessionId) })), created: num(p?.created) ?? 0,
+  skips: arr(p?.skips).map(s => ({ at: num(s?.at) ?? 0, sessionId: str(s?.sessionId) })), created: num(p?.created) ?? 0, ...extra("origin", str(p?.origin)),
 });
+
+export const cleanImages = v => arr(v).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id);
 
 export function check(f) {
   const d = f.data;
@@ -85,7 +89,7 @@ export function check(f) {
     workouts: d.workouts.map(cleanWorkout),
     templates: arr(d.templates).map(t => {
       need(str(t?.id), "a saved workout");
-      return { id: str(t.id), name: str(t.name) || "Workout", mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), created: num(t.created) ?? 0, ...(t.builtIn ? { builtIn: true } : {}), ex: cleanList(t.ex) };
+      return { id: str(t.id), name: str(t.name) || "Workout", mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), created: num(t.created) ?? 0, ...(t.builtIn ? { builtIn: true } : {}), ...extra("from", str(t.from)), ex: cleanList(t.ex) };
     }),
     exercises: arr(d.exercises).map(e => {
       need(str(e?.id), "an exercise");
@@ -93,10 +97,11 @@ export function check(f) {
       const more = { cats, url: link(e.url), ...(Array.isArray(e.needs) ? { needs: ids(e.needs) } : {}) };
       return e.custom ? { ...cleanExercise(e), custom: true, ...more } : { id: str(e.id), count: whole(e.count, 1, 2, 1), ...(target(e.target) ? { target: e.target } : {}), ...more };
     }),
-    images: arr(d.images).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id),
+    images: cleanImages(d.images),
     cats: arr(d.cats).map(c => str(c, 30)).filter(Boolean),
     fav: Object.fromEntries(Object.entries(d.fav ?? {}).filter(([, v]) => v === true)),
     hidden: ids(d.hidden),
+    weights: arr(d.weights).filter(w => /^\d{4}-\d{2}-\d{2}$/.test(w?.date) && w.kg >= 20 && w.kg <= 400).map(w => ({ date: w.date, kg: w.kg })).sort((x, y) => x.date.localeCompare(y.date)),
     programmes: { list: arr(d.programmes?.list).map(cleanProgramme).filter(p => p.id), active: str(d.programmes?.active) || null },
     equipment: d.equipment ? cleanEquipment(d.equipment) : null, // older backups have none
   };
@@ -115,6 +120,8 @@ export async function restore(b, replace) {
   }
   ops.push(meta("cats", replace ? b.cats : [...new Set([...S.cats, ...b.cats])]), meta("fav", replace ? b.fav : { ...b.fav, ...S.fav }));
   ops.push(meta("hidden", replace ? b.hidden : [...new Set([...S.hidden, ...b.hidden])]));
+  const days = new Set(S.weights.map(w => w.date));
+  ops.push(meta("weights", replace ? b.weights : [...S.weights, ...b.weights.filter(w => !days.has(w.date))].sort((x, y) => x.date.localeCompare(y.date))));
   const mineP = S.programmes, theirs = b.programmes;
   ops.push(meta("programmes", replace ? theirs : { list: [...mineP.list, ...theirs.list.filter(x => !mineP.list.some(y => y.id === x.id))], active: mineP.active ?? theirs.active }));
   const q = b.equipment, mine = S.equipment;

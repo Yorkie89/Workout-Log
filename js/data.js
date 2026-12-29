@@ -1,4 +1,5 @@
 // Built-in exercises, categories and the four default sessions.
+import { MORE, howTo } from "./library.js";
 
 export const CATEGORIES = [
   "Push", "Pull", "Upper body", "Lower body", "Chest", "Upper back", "Lats", "Shoulders", "Biceps",
@@ -13,6 +14,7 @@ export const CATEGORIES = [
             and totals multiply by this.
     needs   ids from EQUIPMENT. All are needed. Leave out for bodyweight.
     side    true = left and right are logged separately
+    load    true = timed while holding weights, so both are logged
 */
 const ex = (id, name, cats, type, target, extra = {}) =>
   ({ id, name, cats: cats.split(","), type, target, count: 1, side: false, needs: [], ...extra });
@@ -20,7 +22,7 @@ const using = (...needs) => ({ needs });
 
 const BAR = "Log the whole weight, including the bar.";
 
-export const EXERCISES = [
+const FIRST = [
   ex("flat-db-bench", "Flat dumbbell bench press", "Push,Upper body,Chest,Triceps,Shoulders", "w", "8–12", { count: 2, ...using("dumbbells", "flat-bench") }),
   ex("incline-db-press", "Incline dumbbell press", "Push,Upper body,Chest,Shoulders,Triceps", "w", "8–12", { count: 2, ...using("dumbbells", "adjustable-bench") }),
   ex("push-ups", "Push-ups", "Push,Upper body,Chest,Triceps,Core", "b", "10"),
@@ -67,6 +69,7 @@ export const EXERCISES = [
   ex("bench-step-up", "Dumbbell step-up", "Lower body,Quads,Glutes", "w", "10", { count: 2, side: true, ...using("dumbbells", "step-box") }),
   ex("ab-wheel", "Ab wheel rollout", "Core", "b", "8–12", using("ab-wheel")),
 ];
+export const EXERCISES = [...FIRST, ...MORE].map(e => ({ ...e, how: howTo(e.id) }));
 
 /** covers: owning this also counts as owning those. */
 export const EQUIPMENT = [

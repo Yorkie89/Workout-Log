@@ -1,5 +1,5 @@
 // Pieces shared by several screens.
-import { UI, allCats, allEquipment, colourOf, equipmentInUse, filteredExercises, missing, usingEquipment } from "../state.js";
+import { S, UI, allCats, allEquipment, colourOf, equipmentInUse, filteredExercises, missing, usingEquipment } from "../state.js";
 import { inWeek } from "../logic.js";
 import { weekTarget } from "../state.js";
 import { esc, plural } from "../util.js";
@@ -62,9 +62,9 @@ export function results(drawOne) {
 /** Categories, pictures and video for one exercise, shown under its name. */
 export function exerciseInfo(x) {
   const imgs = UI.images[x.id] ?? [];
-  return `<div class="info"><p>${esc(x.cats?.join(", ") || "No categories")}</p>${x.tip ? `<p>${esc(x.tip)}</p>` : ""}
+  return `<div class="info">${x.how ? `<p class="how">${esc(x.how)}</p>` : ""}<p>${esc(x.cats?.join(", ") || "No categories")}</p>${x.tip ? `<p>${esc(x.tip)}</p>` : ""}
     ${imgs.map((src, i) => `<img src="${esc(src)}" alt="${esc(x.name)}, picture ${i + 1}">`).join("")}
     ${x.url ? `<p><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Watch the video</a> (needs internet)</p>` : ""}
     ${!x.url && !imgs.length ? "<p>No pictures or video yet.</p>" : ""}
-    <button class="small" data-a="editExercise" data-k="${esc(x.id)}">Edit exercise</button></div>`;
+    <button class="small" data-a="editExercise" data-k="${esc(x.id)}">Edit exercise</button>${S.exercises[x.id] && !S.active && !UI.editing ? ` <button class="small" data-a="shareOne" data-j="exercises" data-k="${esc(x.id)}">Share</button>` : ""}</div>`;
 }

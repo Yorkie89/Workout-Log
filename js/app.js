@@ -1,10 +1,12 @@
 // Starts the app, draws the screen and responds to taps.
-import { S, UI, activeProgramme, blankProgramme, programmeProgress, saveProgrammes, allCats, allSessions, allEquipment, blankForm, byNewest, changeCount, colourOf, commit, library, load, loadImages, meta, onChange, onOtherTab, onSaved,
+import { S, UI, activeProgramme, blankProgramme, blankShare, programmeProgress, saveProgrammes, allCats, allSessions, allEquipment, blankForm, byNewest, changeCount, colourOf, commit, library, load, loadImages, meta, onChange, onOtherTab, onSaved,
   saveActive, saveBackupTime, saveCats, saveEquipment, saveFav, savePrefs } from "./state.js";
 import { memory } from "./store.js";
 import { elapsedText, finished, forEditing, fromEditing, hasFigures, isComplete, newWorkout, noTimer, restAfter, review, setsFor, tidyTarget, withLast } from "./logic.js";
-import { clock, esc, newId, size, tidyNumber, toNumber } from "./util.js";
+import { clock, esc, isoDate, newId, size, tidyNumber, toNumber } from "./util.js";
 import { check, makeBackup, readFile, restore, unlock } from "./backup.js";
+import { KINDS_SHARED, addShare, makeShare, readShare, shareable } from "./share.js";
+import { summary } from "./views/share.js";
 import { restarted, withNewItems } from "./programme.js";
 import * as cloud from "./cloud.js";
 import { beep, keepAwake, unlockSound } from "./device.js";
@@ -12,6 +14,7 @@ import { canTick, editScreen, greyFor, summaryScreen, workoutScreen } from "./vi
 import { backupDue } from "./views/dashboard.js";
 import { exerciseEditor, exerciseList, homeScreen } from "./views/home.js";
 import { page } from "./views/settings.js";
+import { readChart } from "./views/trend.js";
 
 const app = document.getElementById("app"), timerBar = document.getElementById("timer");
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -45,7 +48,7 @@ function draw() {
 }
 /** For changes that arrive by themselves: wait until typing stops, so the keyboard never closes. */
 let waitingDraw = false;
-const typing = () => document.activeElement?.matches?.("#app input, #app select");
+const typing = () => document.activeElement?.matches?.("#app input, #app select, #app textarea");
 const drawSoon = () => { if (!ready) return; if (typing()) waitingDraw = true; else draw(); };
 document.addEventListener("focusout", () => setTimeout(() => { if (waitingDraw && !typing()) draw(); }, 300));
 
@@ -116,7 +119,7 @@ const saveCurrent = w => w === S.active ? saveLive(w) : saveEdit(w);
 
 async function openExerciseForm(x) {
   const imgs = x ? await loadImages(x.id) : [];
-  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", target: x?.target ?? "", needs: [...(x ? x.needs ?? [] : UI.kit.filter(id => id !== "none"))], own: !x || !!x.custom, imgs: [...imgs], msg: "" };
+  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.load ? "c" : x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", how: x?.custom ? x.how ?? "" : "", target: x?.target ?? "", needs: [...(x ? x.needs ?? [] : UI.kit.filter(id => id !== "none"))], own: !x || !!x.custom, imgs: [...imgs], msg: "" };
   UI.newCat = ""; top();
 }
 function removeLast(sets, no, key, apply) {
@@ -131,12 +134,23 @@ const actions = {
   tab: b => { if (UI.tab === 3 && +b.k !== 3) { if (UI.form.id) UI.form = blankForm(); if (UI.prog.id) UI.prog = blankProgramme(); } UI.tab = +b.k; UI.filters = []; UI.kit = []; UI.search = ""; UI.page = ""; top(); },
   page: async b => {
     UI.from = UI.page; UI.page = b.k; UI.backup = { pictures: true, pass: "", pass2: "", file: null, msg: "" }; UI.restore = { found: null, locked: null, pass: "", msg: "" }; describeStorage(); top();
+    if (b.k === "share") UI.share = blankShare();
     if (b.k === "backup") await getSignInReady();
   },
   pref: b => { S.prefs[b.k] = !S.prefs[b.k]; savePrefs(); },
   theme: b => { S.prefs.theme = b.k; savePrefs(); applyTheme(); },
   closeSummary: () => { UI.summary = null; top(); },
   dashView: b => { UI.dashView = +b.k; },
+  range: b => { S.prefs.range = b.k; savePrefs(); },
+  overall: b => { UI.overall = b.k; },
+  saveWeight: async () => {
+    const f = UI.weigh, kg = toNumber(f.kg), date = f.date || isoDate();
+    f.msg = !(kg >= 20 && kg <= 400) ? "Type your weight in kg." : !/^\d{4}-\d{2}-\d{2}$/.test(date) || date > isoDate() ? "Choose a date up to today." : "";
+    if (f.msg) return;
+    const list = [...S.weights.filter(w => w.date !== date), { date, kg }].sort((x, y) => x.date.localeCompare(y.date)); // one a day: a second replaces the first
+    if (await commit([meta("weights", list)])) { S.weights = list; UI.weigh = { date: "", kg: "", msg: "" }; UI.notice = `${kg} kg saved.`; }
+  },
+  deleteWeight: async b => { if (!confirmed("deleteWeight" + b.k)) return; const list = S.weights.filter(w => w.date !== b.k); if (await commit([meta("weights", list)])) S.weights = list; },
   demo: () => { UI.demo = !UI.demo; top(); },
   workoutFilter: b => { UI.workoutFilter = b.k; },
   retry: () => start(),
@@ -276,10 +290,10 @@ const actions = {
     if (!name) { f.msg = "Add a name."; return; }
     if (Object.values(library()).some(x => x.id !== f.id && x.name.toLowerCase() === name.toLowerCase())) { f.msg = "An exercise with that name already exists."; return; }
     if (url && !/^https?:\/\/\S+$/.test(url)) { f.msg = "The link needs to start with https://"; return; }
-    const target = f.target.trim() ? tidyTarget(f.target) : f.type === "t" ? "30" : "10";
+    const target = f.target.trim() ? tidyTarget(f.target) : "tc".includes(f.type) ? "30" : "10";
     if (!target) { f.msg = "The target needs to be a number or a range, such as 8-12."; return; }
-    const count = f.type === "w" ? f.count : 1, shared = { id: f.id, count, target, needs: f.needs, cats: f.cats, url };
-    const x = f.own ? { ...shared, custom: true, name, type: f.type, side: f.side } : shared;
+    const count = "wc".includes(f.type) ? f.count : 1, shared = { id: f.id, count, target, needs: f.needs, cats: f.cats, url };
+    const x = f.own ? { ...shared, custom: true, name, type: f.type === "c" ? "t" : f.type, ...(f.type === "c" ? { load: true } : {}), side: f.side, ...(f.how.trim() ? { how: f.how.trim() } : {}), ...(old?.tip ? { tip: old.tip } : {}), ...(old?.from ? { from: old.from } : {}) } : shared;
     if (!await commit([{ store: "exercises", put: x }, { store: "images", put: { id: f.id, imgs: f.imgs } }])) return;
     S.exercises[f.id] = x; UI.images[f.id] = f.imgs; UI.exForm = null;
     if (f.isNew && UI.tab === 3 && !S.active) UI.form.ex.push({ id: f.id, target: "" });
@@ -319,10 +333,26 @@ const actions = {
       : !f.ex.length ? "Choose at least one exercise." : f.ex.some(x => x.target.trim() && !tidyTarget(x.target)) ? "Targets need to be a number or a range, such as 8-12." : "";
     if (f.msg) return;
     const before = S.templates.find(t => t.id === f.id);
-    const t = { id: f.id ?? newId(), ...(f.builtIn ? { builtIn: true } : {}), name, mode: f.mode, count: n("count"), rest: n("rest"), roundRest: c ? n("roundRest") : 0, ex: f.ex.map(x => ({ id: x.id, target: x.target.trim() ? tidyTarget(x.target) : "" })), created: before?.created ?? Date.now() };
+    const t = { id: f.id ?? newId(), ...(f.builtIn ? { builtIn: true } : {}), name, mode: f.mode, count: n("count"), rest: n("rest"), roundRest: c ? n("roundRest") : 0, ex: f.ex.map(x => ({ id: x.id, target: x.target.trim() ? tidyTarget(x.target) : "" })), created: before?.created ?? Date.now(), ...(before?.from ? { from: before.from } : {}) };
     if (!await commit([{ store: "templates", put: t }])) return;
     if (before) S.templates[S.templates.indexOf(before)] = t; else S.templates.push(t);
     UI.form = blankForm(); UI.tab = 1; UI.workoutFilter = "all"; UI.filters = []; UI.kit = []; UI.notice = `${name} saved.`; top();
+  },
+
+  // Sharing. The file is remade after each change, so sending it takes one tap.
+  shareSide: b => { UI.share = blankShare(b.k); },
+  sharePick: b => { flip(UI.share.pick[b.j], b.k); return prepareShare(); },
+  shareAll: b => { const p = UI.share.pick, ids = shareable()[b.k].map(x => x.id); p[b.k] = new Set(p[b.k].size === ids.length ? [] : ids); return prepareShare(); },
+  sharePictures: () => { UI.share.pictures = !UI.share.pictures; return prepareShare(); },
+  shareOne: b => { UI.from = ""; UI.page = "share"; UI.share = blankShare(); UI.share.pick[b.j].add(b.k); top(); return prepareShare(); },
+  shareSend: () => { if (UI.share.file) return giveFile(UI.share.file, () => { UI.notice = "Shared. They can add it under Settings, then Share and import."; }, text => { UI.share.msg = text; }); },
+  takeKind: b => { const h = UI.share, ids = h.inFile[b.k].filter(x => x.picked).map(x => x.id); h.take[b.k] = new Set(h.take[b.k].size ? [] : ids); },
+  takePick: b => flip(UI.share.take[b.j], b.k),
+  takeCancel: () => { UI.share = blankShare("take"); },
+  takeAdd: async () => {
+    const h = UI.share, added = await addShare(h.inFile, h.take);
+    if (!added) { h.msg = "That didn’t work. Nothing was added."; return; }
+    UI.share = blankShare("take"); UI.page = ""; UI.tab = added.programmes.length || added.templates.length ? 1 : 2; UI.workoutFilter = "all"; UI.notice = summary(added); top();
   },
 
   // Backup and restore
@@ -347,17 +377,33 @@ const actions = {
   replace: () => { if (confirmed("replace")) return finishRestore(true); },
 };
 /** Share sheet on iPhone, an ordinary download elsewhere. */
-function saveFile(f) {
-  const say = text => { UI.backup.msg = UI.page === "backup" ? text : ""; if (UI.page !== "backup") UI.notice = text; };
-  const saved = async () => { UI.backup.file = null; await saveBackupTime(); say("Saved. Check the file is where you put it."); };
+function giveFile(f, done, say) {
   if (isApple && navigator.canShare?.({ files: [f] })) {
     // Not awaited, so a share sheet that never reports back can't lock the app.
-    navigator.share({ files: [f] }).then(saved, err => say(err.name === "AbortError" ? "Not saved. Tap again to try once more." : "The file couldn’t be shared. Try again.")).then(draw);
+    navigator.share({ files: [f] }).then(done, err => say(err.name === "AbortError" ? "Not sent. Tap again to try once more." : "The file couldn’t be shared. Try again.")).then(draw);
     return;
   }
   const a = document.createElement("a"), url = URL.createObjectURL(f);
   a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-  return saved();
+  return done();
+}
+function saveFile(f) {
+  const say = text => { UI.backup.msg = UI.page === "backup" ? text : ""; if (UI.page !== "backup") UI.notice = text; };
+  return giveFile(f, async () => { UI.backup.file = null; await saveBackupTime(); say("Saved. Check the file is where you put it."); }, say);
+}
+const flip = (set, id) => { if (set.has(id)) set.delete(id); else set.add(id); };
+async function prepareShare() {
+  const h = UI.share; h.file = null; h.msg = "";
+  if (KINDS_SHARED.some(([k]) => h.pick[k].size)) h.file = await makeShare(h.pick, h.pictures);
+}
+async function openShare(file) {
+  const h = UI.share = blankShare("take"); if (!file) return;
+  try {
+    if (file.size > 6e7) throw new Error("That file is too big.");
+    h.inFile = readShare(await file.text());
+    for (const [k] of KINDS_SHARED) h.take[k] = new Set(h.inFile[k].filter(x => x.picked).map(x => x.id));
+    if (!KINDS_SHARED.some(([k]) => h.take[k].size)) { h.inFile = null; h.msg = "There is nothing to add in that file."; }
+  } catch (err) { h.inFile = null; h.msg = err.message; }
 }
 
 /* ---------- automatic backup ---------- */
@@ -402,6 +448,12 @@ document.addEventListener("click", async ev => {
   if (UI.finishing) document.getElementById("finish")?.scrollIntoView({ block: "center" });
 });
 
+// Tap or slide along a line chart to read it. Scrolling the page still works.
+for (const type of ["pointerdown", "pointermove"]) document.addEventListener(type, ev => {
+  const svg = ev.target.closest?.("svg[data-trend]");
+  if (svg && (type === "pointerdown" || ev.buttons || ev.pointerType === "mouse")) readChart(svg, ev.clientX);
+});
+
 document.addEventListener("input", ev => {
   const t = ev.target, d = t.dataset;
   if (d.f) {
@@ -421,6 +473,7 @@ document.addEventListener("input", ev => {
   else if (d.target) UI.form.ex[d.target].target = t.value;
   else if (d.form) UI.form[d.form] = t.value;
   else if (d.prog) UI.prog[d.prog] = t.value;
+  else if (d.weigh) UI.weigh[d.weigh] = d.weigh === "kg" ? (t.value = tidyNumber(t.value, true)) : t.value;
   else if (d.ex && d.ex !== "type") UI.exForm[d.ex] = t.value;
   else if (d.backup) UI.backup[d.backup] = t.value;
   else if (d.restore) UI.restore[d.restore] = t.value;
@@ -437,6 +490,7 @@ document.addEventListener("change", async ev => {
   }
   else if ("pictures" in d) await addPictures(UI.exForm, [...t.files]);
   else if ("backupFile" in d) await openBackup(t.files[0]);
+  else if ("shareFile" in d) await openShare(t.files[0]);
   else return;
   draw();
 });

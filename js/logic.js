@@ -6,7 +6,7 @@ export const setsFor = (e, no) => (e.side ? ["L", "R"] : [""]).map(side => ({ no
 
 /** A copy of the exercise as it is today, so later edits never change old records. */
 export const snapshot = (x, count) => ({
-  id: x.id, name: x.name, type: x.type, target: x.target, count: x.count ?? 1, side: !!x.side, assist: false,
+  id: x.id, name: x.name, type: x.type, target: x.target, count: x.count ?? 1, side: !!x.side, ...(x.load ? { load: true } : {}), assist: false,
   sets: Array.from({ length: count }, (_, i) => setsFor(x, i + 1)).flat(),
 });
 
@@ -25,9 +25,9 @@ export function newWorkout(session, lib, log) {
   return w;
 }
 
-export const needsKg = e => e.type === "w";
+export const needsKg = e => e.type === "w" || !!e.load;
 export const isComplete = (e, s) => e.type === "t"
-  ? toNumber(s.sec) > 0
+  ? toNumber(s.sec) > 0 && (!e.load || toNumber(s.kg) !== null)
   : toNumber(s.r) > 0 && (!needsKg(e) || toNumber(s.kg) !== null);
 export const hasFigures = s => [s.kg, s.r, s.sec].some(v => toNumber(v) !== null);
 
@@ -48,7 +48,7 @@ export function lastSet(e, s, sessionId, log) {
 /** What the set would hold if ticked now: typed figures first, then grey ones for any blanks. */
 export function withLast(e, s, last) {
   const fill = f => toNumber(s[f]) !== null || !last || last[f] === null ? s[f] : String(last[f]);
-  return e.type === "t" ? { ...s, sec: fill("sec") } : { ...s, kg: fill("kg"), r: fill("r") };
+  return e.type === "t" ? { ...s, ...(e.load ? { kg: fill("kg") } : {}), sec: fill("sec") } : { ...s, kg: fill("kg"), r: fill("r") };
 }
 
 /* ---------- time ---------- */
@@ -136,7 +136,7 @@ export function feedback(h) {
     const dk = round2((c.kg ?? 0) - (p.kg ?? 0)), dv = c[f] - p[f], amount = `${Math.abs(dk)} kg`;
     if (!!p.e.assist !== !!e.assist) a = e.assist ? "Done with assistance this time." : "Done without assistance this time.";
     else if (dk && e.assist) a = dk < 0 ? `${amount} less assistance than last time. That is progress.` : `${amount} more assistance than last time.`;
-    else if (dk) a = `Weight ${dk > 0 ? "up" : "down"} ${amount}${e.type === "w" && e.count > 1 ? " each" : ""} since last time.`;
+    else if (dk) a = `Weight ${dk > 0 ? "up" : "down"} ${amount}${needsKg(e) && e.count > 1 ? " each" : ""} since last time.`;
     else a = dv > 0 ? `Up ${dv}${unit} since last time.` : dv < 0 ? `Down ${-dv}${unit} on last time. One lower session is normal.` : "Matched last time.";
   }
   const top = +String(e.target).split("–").pop();
@@ -147,20 +147,24 @@ export function feedback(h) {
 }
 
 /* ---------- example data ---------- */
-/** Six weeks of made-up sessions for looking at the dashboard. Never saved. */
+/** Six months of made-up sessions for looking at the dashboard. Never saved. */
 export function exampleLog(sessions, lib) {
-  const start = monday(new Date()), out = [];
-  for (let wk = 0; wk < 6; wk++) sessions.forEach((t, q) => {
-    const d = new Date(start); d.setDate(d.getDate() - (5 - wk) * 7 + [0, 1, 3, 5][q]);
-    if (d > new Date() || (wk === 2 && q === 3)) return;
+  const start = monday(new Date()), out = [], WEEKS = 26;
+  const wobble = n => { const v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); }; // the same every time
+  for (let wk = 0; wk < WEEKS; wk++) sessions.forEach((t, q) => {
+    const d = new Date(start); d.setDate(d.getDate() - (WEEKS - 1 - wk) * 7 + [0, 1, 3, 5][q]);
+    if (d > new Date() || (wk === WEEKS - 4 && q === 3) || (wk < WEEKS - 6 && wobble(wk * 4 + q) < .12)) return;
     const rounds = wk < 2 ? 2 : 3;
     const ex = t.ex.map(({ id }, x) => {
-      const e = snapshot(lib[id], rounds);
-      e.sets = e.sets.map(s => ({ ...s, d: true, kg: e.type === "w" ? 8 + (x % 3) * 4 + Math.floor(wk / 2) * 2 : null,
-        r: e.type === "t" ? null : (parseInt(e.target) || 8) + (wk % 2) + (wk > 3 ? 1 : 0), sec: e.type === "t" ? 30 + wk * 3 : null }));
+      const e = snapshot(lib[id], rounds), [lo, hi = lo + 2] = e.target.split("–").map(Number), at = wk + x, off = wobble(wk * 31 + q * 7 + x) < .25 ? 1 : 0;
+      // Build reps up through the range, then add weight and start again.
+      const kg = 12 + (x % 3) * 4 + 2 * Math.floor(at / 10), r = Math.min(hi, lo + Math.round((hi - lo) * (at % 10) / 9)) - off;
+      e.sets = e.sets.map(s => ({ ...s, d: true, kg: needsKg(e) ? kg : null, r: e.type === "t" ? null : e.type === "a" ? 4 + Math.floor(wk / 5) - off : Math.max(1, r - (s.no === 3 ? 1 : 0)), sec: e.type === "t" ? 30 + wk - off * 4 : null }));
       return e;
     });
     out.push({ id: `example-${wk}-${q}`, sessionId: t.id, name: t.name, mode: "circuit", rounds, date: isoDate(d), startedAt: +d, mins: (rounds === 2 ? 31 : 43) + (wk + q) % 4, ex });
   });
   return out.reverse();
 }
+/** Made-up weigh-ins to go with it. */
+export const exampleWeights = () => Array.from({ length: 26 }, (_, i) => { const d = monday(new Date()); d.setDate(d.getDate() - (25 - i) * 7); return { date: isoDate(d), kg: round2(84 - i * .14 + Math.sin(i * 2.1) * .5) }; });

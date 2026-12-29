@@ -45,6 +45,7 @@ export function programmeForm() {
     <section><h2>Training days (optional)</h2><p>The Dashboard will show which day the next workout is on.</p><div class="days">${DAYS.map((d, i) => `<button class="pick" data-a="progDay" data-k="${i}" aria-pressed="${f.days.includes(i)}" aria-label="${d}">${d.slice(0, 2)}</button>`).join("")}</div>
       <div class="pair">${f.days.length ? `<label>Workouts a week<input value="${f.days.length}" disabled></label>` : `<label>Workouts a week<input inputmode="numeric" data-prog="perWeek" value="${esc(f.perWeek)}" placeholder="${Math.min(7, f.items.length || 4)}"></label>`}<label>Weeks (optional)<input inputmode="numeric" data-prog="weeks" value="${esc(f.weeks)}" placeholder="Keeps going"></label></div></section>
     <p class="error" role="alert">${esc(f.msg)}</p><button class="big go" data-a="saveProgramme">${f.id ? "Save changes" : "Save programme"}</button><button class="big" data-a="cancelProgramme">${f.id ? "Cancel" : "Clear"}</button>
+    ${f.id ? `<button class="big plain" data-a="shareOne" data-j="programmes" data-k="${esc(f.id)}">Share this programme</button>` : ""}
     ${saved?.startedAt ? twice("programmeRestart", f.id, "Start again from the beginning", "Tap again to restart. Your history is kept.", "big plain") : ""}
     ${f.id ? twice("deleteProgramme", f.id, "Delete this programme", "Tap again to delete. Workouts and history are kept.", "big plain") : ""}`;
 }
