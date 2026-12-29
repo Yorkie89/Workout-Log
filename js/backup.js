@@ -3,7 +3,7 @@ import { S, commit, meta, load, UI } from "./state.js";
 import { readAll } from "./store.js";
 import { isoDate } from "./util.js";
 
-const APP = "workout-log", FORMAT = 1, ROUNDS = 600000;
+const APP = "workout-log", FORMAT = 2, ROUNDS = 600000;
 
 /* ---------- password protection: PBKDF2-SHA-256 key, AES-256-GCM ---------- */
 const toB64 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
@@ -13,28 +13,29 @@ async function key(pass, salt, iterations) {
   return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
-export async function makeBackup({ pictures, pass }) {
-  const created = new Date().toISOString();
-  const images = pictures ? (await readAll(["images"])).images : [];
-  const body = {
-    app: APP, format: FORMAT, created, pictures,
-    data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images, cats: S.cats, fav: S.fav },
-  };
+/** Everything worth keeping. Settings for this device and the Dropbox sign-in are left out. */
+export const recordsBody = () => ({
+  app: APP, format: FORMAT, created: new Date().toISOString(), pictures: false,
+  data: { workouts: S.log, templates: S.templates, exercises: Object.values(S.exercises), images: [], cats: S.cats, fav: S.fav, equipment: S.equipment },
+});
+export async function makeBackup({ pictures = true, pass = "" } = {}) {
+  const body = recordsBody(), { created } = body;
+  if (pictures) { body.pictures = true; body.data.images = (await readAll(["images"])).images.filter(i => i.imgs.length); }
   let text = JSON.stringify(body);
   if (pass) {
     const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
     const locked = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(pass, salt, ROUNDS), new TextEncoder().encode(text));
     text = JSON.stringify({ app: APP, format: FORMAT, created, locked: true, iterations: ROUNDS, salt: toB64(salt), iv: toB64(iv), payload: toB64(new Uint8Array(locked)) });
   }
-  return new File([text], `workout-log-${isoDate()}${pass ? "-locked" : ""}.json`, { type: "application/json" });
+  return new File([text], `spotter-${isoDate()}${pass ? "-locked" : ""}.json`, { type: "application/json" });
 }
 
 /* ---------- reading a file. Nothing in it is trusted until it has been checked ---------- */
 export class BackupError extends Error {}
 export function readFile(text) {
   let f;
-  try { f = JSON.parse(text); } catch { throw new BackupError("That file isn’t a workout log backup, or it is damaged."); }
-  if (f?.app !== APP) throw new BackupError("That file isn’t a workout log backup.");
+  try { f = JSON.parse(text); } catch { throw new BackupError("That file isn’t a Spotter backup, or it is damaged."); }
+  if (f?.app !== APP) throw new BackupError("That file isn’t a Spotter backup.");
   if (!(f.format <= FORMAT)) throw new BackupError("That backup was made by a newer version. Update the app, then try again.");
   return f;
 }
@@ -56,6 +57,9 @@ const oneOf = (v, list) => list.includes(v) ? v : list[0];
 const link = v => /^https?:\/\//.test(str(v, 2000)) ? str(v, 2000) : "";
 
 const cleanExercise = e => ({ id: str(e.id), name: str(e.name), type: oneOf(e.type, ["w", "b", "a", "t"]), target: str(e.target, 20) || "10", count: whole(e.count, 1, 2, 1), side: !!e.side });
+const ids = v => arr(v).map(x => str(x)).filter(Boolean);
+const target = v => /^\d{1,3}(–\d{1,3})?$/.test(v) ? v : "";
+const cleanEquipment = q => ({ on: q?.on !== false, have: Object.fromEntries(Object.entries(q?.have ?? {}).map(([k, v]) => [str(k), str(v)])), custom: arr(q?.custom).map(x => ({ id: str(x?.id), name: str(x?.name, 40) })).filter(x => x.id && x.name) });
 function cleanWorkout(w) {
   need(str(w?.id) && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.ex), "a workout");
   return {
@@ -64,6 +68,9 @@ function cleanWorkout(w) {
     ex: w.ex.map(e => ({ ...cleanExercise(e), assist: !!e.assist, sets: arr(e.sets).map(s => ({ no: whole(s.no, 1, 99, 1), side: ["L", "R"].includes(s.side) ? s.side : "", kg: num(s.kg), r: num(s.r), sec: num(s.sec), d: !!s.d })) })),
   };
 }
+/** Version 1.0 kept only ids; later versions keep a target for each exercise. */
+export const cleanList = v => arr(v).map(x => typeof x === "string" ? { id: str(x), target: "" } : { id: str(x?.id), target: target(x?.target) }).filter(x => x.id);
+
 export function check(f) {
   const d = f.data;
   need(d && Array.isArray(d.workouts), "no records found");
@@ -72,16 +79,18 @@ export function check(f) {
     workouts: d.workouts.map(cleanWorkout),
     templates: arr(d.templates).map(t => {
       need(str(t?.id), "a saved workout");
-      return { id: str(t.id), name: str(t.name) || "Workout", mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), created: num(t.created) ?? 0, ex: arr(t.ex).map(x => str(x)).filter(Boolean) };
+      return { id: str(t.id), name: str(t.name) || "Workout", mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), created: num(t.created) ?? 0, ...(t.builtIn ? { builtIn: true } : {}), ex: cleanList(t.ex) };
     }),
     exercises: arr(d.exercises).map(e => {
       need(str(e?.id), "an exercise");
       const cats = arr(e.cats).map(c => str(c, 30)).filter(Boolean);
-      return e.custom ? { ...cleanExercise(e), custom: true, cats, url: link(e.url) } : { id: str(e.id), cats, url: link(e.url), count: whole(e.count, 1, 2, 1) };
+      const more = { cats, url: link(e.url), ...(Array.isArray(e.needs) ? { needs: ids(e.needs) } : {}) };
+      return e.custom ? { ...cleanExercise(e), custom: true, ...more } : { id: str(e.id), count: whole(e.count, 1, 2, 1), ...(target(e.target) ? { target: e.target } : {}), ...more };
     }),
     images: arr(d.images).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id),
     cats: arr(d.cats).map(c => str(c, 30)).filter(Boolean),
     fav: Object.fromEntries(Object.entries(d.fav ?? {}).filter(([, v]) => v === true)),
+    equipment: d.equipment ? cleanEquipment(d.equipment) : null, // older backups have none
   };
 }
 
@@ -97,6 +106,8 @@ export async function restore(b, replace) {
     added[store] = items.length;
   }
   ops.push(meta("cats", replace ? b.cats : [...new Set([...S.cats, ...b.cats])]), meta("fav", replace ? b.fav : { ...b.fav, ...S.fav }));
+  const q = b.equipment, mine = S.equipment;
+  if (q) ops.push(meta("equipment", replace ? q : { on: mine.on, have: { ...q.have, ...mine.have }, custom: [...mine.custom, ...q.custom.filter(x => !mine.custom.some(y => y.id === x.id))] }));
   if (!await commit(ops)) return null;
   UI.images = {};
   await load();

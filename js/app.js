@@ -1,12 +1,16 @@
 // Starts the app, draws the screen and responds to taps.
-import { S, UI, allCats, allSessions, blankForm, byNewest, commit, library, load, loadImages, meta, onOtherTab, onSaved, saveActive, saveBackupTime, saveCats, saveFav } from "./state.js";
+import { S, UI, allCats, allSessions, allEquipment, blankForm, byNewest, changeCount, colourOf, commit, library, load, loadImages, meta, onChange, onOtherTab, onSaved,
+  saveActive, saveBackupTime, saveCats, saveEquipment, saveFav, savePrefs } from "./state.js";
 import { memory } from "./store.js";
-import { elapsedText, finished, forEditing, fromEditing, hasFigures, isComplete, newWorkout, restAfter, review, setsFor, withLast } from "./logic.js";
+import { elapsedText, finished, forEditing, fromEditing, hasFigures, isComplete, newWorkout, noTimer, restAfter, review, setsFor, tidyTarget, withLast } from "./logic.js";
 import { clock, esc, newId, size, tidyNumber, toNumber } from "./util.js";
 import { check, makeBackup, readFile, restore, unlock } from "./backup.js";
-import { canTick, editScreen, greyFor, workoutScreen } from "./views/workout.js";
-import { exerciseEditor, homeScreen } from "./views/home.js";
-import { settingsScreen } from "./views/settings.js";
+import * as cloud from "./cloud.js";
+import { beep, keepAwake, unlockSound } from "./device.js";
+import { canTick, editScreen, greyFor, summaryScreen, workoutScreen } from "./views/workout.js";
+import { backupDue } from "./views/dashboard.js";
+import { exerciseEditor, exerciseList, homeScreen } from "./views/home.js";
+import { page } from "./views/settings.js";
 
 const app = document.getElementById("app"), timerBar = document.getElementById("timer");
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -17,33 +21,70 @@ let storageText = "", loadError = null, ready = false;
 const banner = () => (document.documentElement.dataset.preview ? `<p class="alert"><b>Preview copy: nothing you enter here is saved.</b></p>` : "")
   + (memory.only && !document.documentElement.dataset.preview ? `<p class="alert"><b>Nothing is being saved. This is for looking round only.</b></p>` : "")
   + (UI.saveFailed ? `<p class="alert" role="alert"><b>Your last change was not saved.</b> Storage may be full or blocked. Make a backup before closing the app.</p>` : "")
-  + (UI.notice ? `<p class="card panel" role="status">${esc(UI.notice)}</p>` : "");
+  + (UI.notice ? `<p class="note" role="status">${esc(UI.notice)}</p>` : "");
 
 function screen() {
-  if (loadError) return `<h1>Workout log</h1><div class="card panel" role="alert"><h2>Your records couldn’t be opened</h2>
+  if (loadError) return `<h1>Spotter</h1><div class="note" role="alert"><h2>Your records couldn’t be opened</h2>
     <p>Nothing has been changed or erased. Close the app fully, open it again, or try now.</p><button class="big go" data-a="retry">Try again</button><button class="big" data-a="lookRound">Look round without saving</button></div>`;
   if (UI.exForm) return exerciseEditor();
   if (S.active) return workoutScreen();
   if (UI.editing) return editScreen();
-  if (UI.settings) return settingsScreen(storageText);
+  if (UI.summary) return summaryScreen();
+  if (UI.page) return page(storageText);
   return homeScreen(isApple && !isInstalled && !memory.only);
 }
 function draw() {
+  waitingDraw = false;
   // Keep opened details open, and keep keyboard and VoiceOver focus on the button just used.
   const open = [...app.querySelectorAll("details[open][data-id]")].map(d => d.dataset.id), f = document.activeElement?.closest?.("button[data-a]")?.dataset;
   app.innerHTML = banner() + screen();
   open.forEach(id => app.querySelector(`details[data-id="${CSS.escape(id)}"]`)?.setAttribute("open", ""));
   if (f) [...app.querySelectorAll(`button[data-a="${f.a}"]`)].find(b => ["i", "j", "k"].every(k => b.dataset[k] === f[k]))?.focus({ preventScroll: true });
-  tick();
+  tick(); keepAwake(); getBackupReady();
 }
+/** For changes that arrive by themselves: wait until typing stops, so the keyboard never closes. */
+let waitingDraw = false;
+const typing = () => document.activeElement?.matches?.("#app input, #app select");
+const drawSoon = () => { if (!ready) return; if (typing()) waitingDraw = true; else draw(); };
+document.addEventListener("focusout", () => setTimeout(() => { if (waitingDraw && !typing()) draw(); }, 300));
+
+function applyTheme() {
+  const t = S.prefs.theme === "auto" ? matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark" : S.prefs.theme;
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "light" ? "#eef0ec" : "#1e2126");
+}
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
+
+/** Make the backup file before it is asked for, so saving it takes one tap. */
+let making = false;
+async function getBackupReady() {
+  const wanted = !S.active && ready && (UI.page === "backup" || (UI.tab === 0 && !UI.page && backupDue()));
+  if (!wanted || making || UI.quick?.stamp === changeCount()) return;
+  making = true; UI.quick = null;
+  const stamp = changeCount();
+  try { UI.quick = { stamp, file: await makeBackup() }; } catch (err) { console.error(err); UI.backup.msg = "The backup couldn’t be made."; }
+  making = false;
+  if (UI.quick) drawSoon();
+}
+
+let lastSecond = -1;
 function tick() {
   const w = S.active, t = w?.timer, on = !!t && !!(t.end || t.left) && !UI.exForm;
   timerBar.hidden = !on;
   if (w) { const el = document.getElementById("elapsed"); if (el) el.textContent = elapsedText(w); }
-  if (!on) return;
-  const s = t.end ? Math.max(0, Math.ceil((t.end - Date.now()) / 1000)) : t.left;
+  if (!on) { lastSecond = -1; return; }
+  const now = Date.now(), s = t.end ? Math.max(0, Math.ceil((t.end - now) / 1000)) : t.left;
+  if (t.end && s !== lastSecond) {
+    if (s > 0 && s <= 3 && lastSecond > 0) beep(false);
+    if (!s && lastSecond > 0 && now - t.end < 1500) beep(true);
+    lastSecond = s;
+  }
+  if (t.end && now - t.end > 30000) { w.timer = noTimer(); saveActive(); timerBar.hidden = true; return; }
   document.getElementById("clock").textContent = s ? clock(s) : "Go!";
-  timerBar.querySelector("[data-a=timerPause]").textContent = t.left ? "Resume" : "Pause";
+  timerBar.className = `${colourOf(w.sessionId)} ${s ? "" : "up"}`;
+  timerBar.style.setProperty("--left", `${Math.min(100, 100 * (t.end ? Math.max(0, t.end - now) / 1000 : t.left) / (t.total || 1))}%`);
+  const pause = timerBar.querySelector("[data-a=timerPause]");
+  pause.textContent = t.left ? "Resume" : "Pause"; pause.hidden = !s;
 }
 const top = () => scrollTo(0, 0);
 
@@ -61,7 +102,7 @@ const confirmed = key => { if (UI.ask === key) { UI.ask = ""; return true; } UI.
 async function saveLive(w) {
   const record = finished(w);
   if (!await commit([{ store: "workouts", put: record }, meta("active", null)])) return; // stays on screen if saving failed
-  S.log = [record, ...S.log].sort(byNewest); S.active = null; UI.tab = 0; UI.finishing = false; UI.demo = false; top();
+  S.log = [record, ...S.log].sort(byNewest); S.active = null; UI.tab = 0; UI.finishing = false; UI.demo = false; UI.summary = record; top();
   navigator.storage?.persist?.().then(describeStorage, () => {});
 }
 async function saveEdit(w) {
@@ -74,7 +115,7 @@ const saveCurrent = w => w === S.active ? saveLive(w) : saveEdit(w);
 
 async function openExerciseForm(x) {
   const imgs = x ? await loadImages(x.id) : [];
-  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", imgs: [...imgs], msg: "" };
+  UI.exForm = { id: x?.id ?? newId(), isNew: !x, name: x?.name ?? "", type: x?.type ?? "w", side: !!x?.side, count: x?.count ?? 2, cats: [...(x?.cats ?? UI.filters)], url: x?.url ?? "", target: x?.target ?? "", needs: [...(x?.needs ?? [])], own: !x || !!x.custom, imgs: [...imgs], msg: "" };
   UI.newCat = ""; top();
 }
 function removeLast(sets, no, key, apply) {
@@ -86,8 +127,14 @@ function removeLast(sets, no, key, apply) {
 /* ---------- actions: one per data-a value. b = the button's data ---------- */
 const actions = {
   // Moving round
-  tab: b => { UI.tab = +b.k; UI.filters = []; top(); },
-  settings: () => { UI.settings = !UI.settings; UI.backup = { pictures: true, pass: "", pass2: "", file: null, msg: "" }; UI.restore = { found: null, locked: null, pass: "", msg: "" }; describeStorage(); top(); },
+  tab: b => { if (UI.tab === 3 && +b.k !== 3 && UI.form.id) UI.form = blankForm(); UI.tab = +b.k; UI.filters = []; UI.search = ""; UI.page = ""; top(); },
+  page: async b => {
+    UI.from = UI.page; UI.page = b.k; UI.backup = { pictures: true, pass: "", pass2: "", file: null, msg: "" }; UI.restore = { found: null, locked: null, pass: "", msg: "" }; describeStorage(); top();
+    if (b.k === "backup") await getSignInReady();
+  },
+  pref: b => { S.prefs[b.k] = !S.prefs[b.k]; savePrefs(); },
+  theme: b => { S.prefs.theme = b.k; savePrefs(); applyTheme(); },
+  closeSummary: () => { UI.summary = null; top(); },
   dashView: b => { UI.dashView = +b.k; },
   demo: () => { UI.demo = !UI.demo; top(); },
   workoutFilter: b => { UI.workoutFilter = b.k; },
@@ -98,7 +145,14 @@ const actions = {
   // Choosing workouts
   start: b => { const t = allSessions().find(x => x.id === b.k); S.active = newWorkout(t, library(), S.log); UI.finishing = false; UI.open.clear(); keep(); top(); },
   favourite: b => { if (S.fav[b.k]) delete S.fav[b.k]; else S.fav[b.k] = true; saveFav(); },
-  deleteSession: async b => { if (confirmed("deleteSession" + b.k) && await commit([{ store: "templates", del: b.k }])) S.templates = S.templates.filter(t => t.id !== b.k); },
+  editSession: b => {
+    const t = allSessions().find(x => x.id === b.k);
+    UI.form = { ...fromSession(t), id: t.id, builtIn: !!t.builtIn, name: t.name }; UI.tab = 3; UI.filters = []; UI.search = ""; top();
+  },
+  deleteSession: async b => {
+    if (!confirmed("deleteSession" + b.k) || !await commit([{ store: "templates", del: b.k }])) return;
+    S.templates = S.templates.filter(t => t.id !== b.k); UI.notice = UI.form.builtIn ? "The original is back." : "Workout deleted."; UI.form = blankForm(); UI.tab = 1; top();
+  },
 
   // Logging
   showLast: () => { S.active.showLast = !S.active.showLast; keep(); },
@@ -112,8 +166,8 @@ const actions = {
     }
     s.d = !s.d;
     if (w === S.active) {
-      if (s.d) { const rest = restAfter(w, e, s); if (rest) w.timer = { end: Date.now() + rest * 1000, left: 0 }; }
-      if (w.ex.every(x => x.sets.every(q => q.d))) w.timer = { end: 0, left: 0 };
+      if (s.d) { const rest = restAfter(w, e, s); if (rest) { w.timer = { end: Date.now() + rest * 1000, left: 0, total: rest }; lastSecond = -1; } }
+      if (w.ex.every(x => x.sets.every(q => q.d))) w.timer = noTimer();
     }
     keep();
   },
@@ -123,8 +177,8 @@ const actions = {
   removeRound: () => { const w = current(), no = w.rounds; removeLast(w.ex.flatMap(e => e.sets), no, "removeRound", () => { w.ex.forEach(e => { e.sets = e.sets.filter(s => s.no !== no); }); w.rounds--; }); },
   pauseWorkout: () => { const w = S.active; if (w.pausedAt) { w.pausedFor += Date.now() - w.pausedAt; w.pausedAt = 0; resumeTimer(w.timer); } else { w.pausedAt = Date.now(); pauseTimer(w.timer); } keep(); },
   timerPause: () => { const t = S.active.timer; if (t.left) resumeTimer(t); else pauseTimer(t); keep(); },
-  timerMore: () => { const t = S.active.timer; if (t.left) t.left += 30; else t.end = Math.max(t.end, Date.now()) + 30000; keep(); },
-  timerStop: () => { S.active.timer = { end: 0, left: 0 }; keep(); },
+  timerMore: () => { const t = S.active.timer; if (t.left) t.left += 30; else t.end = Math.max(t.end, Date.now()) + 30000; t.total = t.left || Math.max(t.total, (t.end - Date.now()) / 1000); keep(); },
+  timerStop: () => { S.active.timer = noTimer(); keep(); },
   finish: async () => {
     const w = current(), r = review(w);
     if (r.done && !r.ready.length && !r.partial && !r.blank) return saveCurrent(w);
@@ -144,6 +198,7 @@ const actions = {
   info: async b => { if (UI.open.has(b.k)) UI.open.delete(b.k); else { await loadImages(b.k); UI.open.add(b.k); } },
   filter: b => { UI.filters = UI.filters.includes(b.k) ? UI.filters.filter(c => c !== b.k) : [...UI.filters, b.k]; },
   clearFilters: () => { UI.filters = []; },
+  canDo: () => { UI.canDo = !UI.canDo; },
   addCategory: () => {
     const n = UI.newCat.trim(); if (!n) return;
     const c = allCats().find(x => x.toLowerCase() === n.toLowerCase()) ?? n;
@@ -155,62 +210,120 @@ const actions = {
   editExercise: b => openExerciseForm(library()[b.k]),
   exCategory: b => { const f = UI.exForm; f.cats = f.cats.includes(b.k) ? f.cats.filter(c => c !== b.k) : [...f.cats, b.k]; },
   exCount: b => { UI.exForm.count = +b.k; },
+  exNeeds: b => { const f = UI.exForm; f.needs = f.needs.includes(b.k) ? f.needs.filter(c => c !== b.k) : [...f.needs, b.k]; },
   exSide: () => { UI.exForm.side = !UI.exForm.side; },
   removePicture: b => { UI.exForm.imgs.splice(b.k, 1); },
   cancelExercise: () => { UI.exForm = null; },
   saveExercise: async () => {
     const f = UI.exForm, name = f.name.trim(), url = f.url.trim(), old = library()[f.id];
     if (!name) { f.msg = "Add a name."; return; }
-    if (f.isNew && Object.values(library()).some(x => x.name.toLowerCase() === name.toLowerCase())) { f.msg = "An exercise with that name already exists."; return; }
+    if (Object.values(library()).some(x => x.id !== f.id && x.name.toLowerCase() === name.toLowerCase())) { f.msg = "An exercise with that name already exists."; return; }
     if (url && !/^https?:\/\/\S+$/.test(url)) { f.msg = "The link needs to start with https://"; return; }
-    const own = f.isNew || old?.custom, count = f.type === "w" ? f.count : 1;
-    const x = own ? { id: f.id, custom: true, name, type: f.type, side: f.side, count, target: old?.target ?? (f.type === "t" ? "30" : "10"), cats: f.cats, url } : { id: f.id, count, cats: f.cats, url };
+    const target = f.target.trim() ? tidyTarget(f.target) : f.type === "t" ? "30" : "10";
+    if (!target) { f.msg = "The target needs to be a number or a range, such as 8-12."; return; }
+    const count = f.type === "w" ? f.count : 1, shared = { id: f.id, count, target, needs: f.needs, cats: f.cats, url };
+    const x = f.own ? { ...shared, custom: true, name, type: f.type, side: f.side } : shared;
     if (!await commit([{ store: "exercises", put: x }, { store: "images", put: { id: f.id, imgs: f.imgs } }])) return;
     S.exercises[f.id] = x; UI.images[f.id] = f.imgs; UI.exForm = null;
-    if (f.isNew && UI.tab === 3 && !S.active) UI.form.ex.push(f.id);
+    if (f.isNew && UI.tab === 3 && !S.active) UI.form.ex.push({ id: f.id, target: "" });
   },
+  deleteExercise: async b => {
+    if (S.active?.ex.some(e => e.id === b.k)) { UI.exForm.msg = "Finish the workout you are in first."; return; }
+    const only = S.templates.find(t => t.ex.length && t.ex.every(x => x.id === b.k));
+    if (only) { UI.exForm.msg = `It is the only exercise in ${only.name}. Change that workout first.`; return; }
+    if (!confirmed("deleteExercise" + b.k)) return;
+    const changed = S.templates.filter(t => t.ex.some(x => x.id === b.k)).map(t => ({ ...t, ex: t.ex.filter(x => x.id !== b.k) }));
+    if (!await commit([{ store: "exercises", del: b.k }, { store: "images", del: b.k }, ...changed.map(put => ({ store: "templates", put }))])) return;
+    delete S.exercises[b.k]; delete UI.images[b.k]; S.templates = S.templates.map(t => changed.find(c => c.id === t.id) ?? t);
+    UI.form.ex = UI.form.ex.filter(x => x.id !== b.k); UI.exForm = null; UI.notice = "Exercise deleted. Its history is kept."; top();
+  },
+
+  // Equipment
+  own: b => { const h = { ...S.equipment.have }; if (b.k in h) delete h[b.k]; else h[b.k] = ""; S.equipment.have = h; saveEquipment(); },
+  equipmentOn: () => { S.equipment.on = !S.equipment.on; saveEquipment(); },
+  addKit: () => {
+    const name = UI.newKit.trim(); if (!name) return;
+    const q = allEquipment().find(x => x.name.toLowerCase() === name.toLowerCase()) ?? { id: newId(), name };
+    if (!allEquipment().includes(q)) S.equipment.custom = [...S.equipment.custom, q];
+    S.equipment.have = { ...S.equipment.have, [q.id]: S.equipment.have[q.id] ?? "" }; UI.newKit = ""; saveEquipment();
+  },
+  deleteKit: b => { if (!confirmed("deleteKit" + b.k)) return; S.equipment.custom = S.equipment.custom.filter(x => x.id !== b.k); const h = { ...S.equipment.have }; delete h[b.k]; S.equipment.have = h; saveEquipment(); },
 
   // Creating workouts
   formMode: b => { UI.form.mode = b.k; },
-  formExercise: b => { const l = UI.form.ex, q = l.indexOf(b.k); if (q >= 0) l.splice(q, 1); else l.push(b.k); },
-  clearForm: () => { UI.form = blankForm(); top(); },
+  formExercise: b => { const l = UI.form.ex, q = l.findIndex(x => x.id === b.k); if (q >= 0) l.splice(q, 1); else l.push({ id: b.k, target: "" }); },
+  move: b => { const l = UI.form.ex, i = +b.i; l.splice(i + +b.k, 0, l.splice(i, 1)[0]); },
+  clearForm: () => { if (UI.form.id) UI.tab = 1; UI.form = blankForm(); top(); },
   saveSession: async () => {
     const f = UI.form, name = f.name.trim(), n = k => /^\d+$/.test(String(f[k]).trim()) ? +f[k] : NaN, c = f.mode === "circuit";
     const secs = v => v >= 0 && v <= 3600;
-    f.msg = !name ? "Add a name." : allSessions().some(t => t.name.toLowerCase() === name.toLowerCase()) ? "You already have a workout with that name."
+    f.msg = !name ? "Add a name." : allSessions().some(t => t.id !== f.id && t.name.toLowerCase() === name.toLowerCase()) ? "You already have a workout with that name."
       : !(n("count") >= 1 && n("count") <= 20) ? `${c ? "Rounds" : "Sets"} must be a whole number from 1 to 20.` : !secs(n("rest")) || (c && !secs(n("roundRest"))) ? "Rest must be a whole number of seconds, from 0 to 3600."
-      : !f.ex.length ? "Choose at least one exercise." : "";
+      : !f.ex.length ? "Choose at least one exercise." : f.ex.some(x => x.target.trim() && !tidyTarget(x.target)) ? "Targets need to be a number or a range, such as 8-12." : "";
     if (f.msg) return;
-    const t = { id: newId(), name, mode: f.mode, count: n("count"), rest: n("rest"), roundRest: c ? n("roundRest") : 0, ex: [...f.ex], created: Date.now() };
+    const before = S.templates.find(t => t.id === f.id);
+    const t = { id: f.id ?? newId(), ...(f.builtIn ? { builtIn: true } : {}), name, mode: f.mode, count: n("count"), rest: n("rest"), roundRest: c ? n("roundRest") : 0, ex: f.ex.map(x => ({ id: x.id, target: x.target.trim() ? tidyTarget(x.target) : "" })), created: before?.created ?? Date.now() };
     if (!await commit([{ store: "templates", put: t }])) return;
-    S.templates.push(t); UI.form = blankForm(); UI.tab = 1; UI.workoutFilter = "all"; UI.filters = []; UI.notice = `${name} saved.`; top();
+    if (before) S.templates[S.templates.indexOf(before)] = t; else S.templates.push(t);
+    UI.form = blankForm(); UI.tab = 1; UI.workoutFilter = "all"; UI.filters = []; UI.notice = `${name} saved.`; top();
   },
 
   // Backup and restore
-  backupPictures: () => { UI.backup.pictures = !UI.backup.pictures; },
+  quickBackup: () => { if (UI.quick) saveFile(UI.quick.file); },
   makeBackup: async () => {
     const b = UI.backup;
+    if (!b.pass) { b.msg = "Type a password first."; return; }
     if (b.pass !== b.pass2) { b.msg = "The two passwords don’t match."; return; }
     try { b.file = await makeBackup(b); b.msg = ""; b.pass = b.pass2 = ""; } catch (err) { console.error(err); b.msg = "The backup couldn’t be made. Try again without pictures."; }
   },
   cancelBackup: () => { UI.backup.file = null; },
-  saveBackup: () => {
-    const b = UI.backup, f = b.file;
-    const saved = async () => { b.file = null; b.msg = "Check the file is where you saved it."; await saveBackupTime(); };
-    if (isApple && navigator.canShare?.({ files: [f] })) {
-      // Not awaited, so a share sheet that never reports back can't lock the app.
-      navigator.share({ files: [f] }).then(saved, err => { b.msg = err.name === "AbortError" ? "Not saved. Tap Save the file to try again." : "The file couldn’t be shared. Try again."; }).then(draw);
-    } else {
-      const a = document.createElement("a"), url = URL.createObjectURL(f);
-      a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-      return saved();
-    }
-  },
+  saveBackup: () => saveFile(UI.backup.file),
+  cloudConnect: () => cloudJob(async () => { await cloud.connect(UI.code); UI.code = ""; UI.signIn = null; }, "That code didn’t work. Tap Open Dropbox to get a new one."),
+  cloudUse: b => { if (b.k === "merge" || confirmed("cloudUsereplace")) return cloudJob(() => cloud.useFound(b.k)); },
+  cloudForget: () => { UI.cloudFound = null; return getSignInReady(true); },
+  cloudResolve: () => cloudJob(cloud.resolveClash),
+  cloudNow: () => { cloud.sync(); },
+  cloudOff: async b => { if (b.k === "again" || confirmed("cloudOff")) { await cloud.disconnect(); await getSignInReady(true); } },
   unlock: async () => { const r = UI.restore; try { r.found = check(await unlock(r.locked, r.pass)); r.locked = null; r.msg = ""; } catch (err) { r.msg = err.message; } r.pass = ""; },
   cancelRestore: () => { UI.restore = { found: null, locked: null, pass: "", msg: "" }; },
   merge: () => finishRestore(false),
   replace: () => { if (confirmed("replace")) return finishRestore(true); },
 };
+/** Share sheet on iPhone, an ordinary download elsewhere. */
+function saveFile(f) {
+  const say = text => { UI.backup.msg = UI.page === "backup" ? text : ""; if (UI.page !== "backup") UI.notice = text; };
+  const saved = async () => { UI.backup.file = null; await saveBackupTime(); say("Saved. Check the file is where you put it."); };
+  if (isApple && navigator.canShare?.({ files: [f] })) {
+    // Not awaited, so a share sheet that never reports back can't lock the app.
+    navigator.share({ files: [f] }).then(saved, err => say(err.name === "AbortError" ? "Not saved. Tap again to try once more." : "The file couldn’t be shared. Try again.")).then(draw);
+    return;
+  }
+  const a = document.createElement("a"), url = URL.createObjectURL(f);
+  a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return saved();
+}
+
+/* ---------- automatic backup ---------- */
+async function getSignInReady(fresh) {
+  if (!cloud.available() || S.cloud) return;
+  UI.signIn = (!fresh && await cloud.signIn()) || await cloud.prepareSignIn();
+}
+async function cloudJob(work, wrongCode = "Dropbox needs you to sign in again.") {
+  UI.cloudMsg = "Working…"; UI.cloudBusy = true; draw();
+  try { UI.cloudMsg = await work() ?? ""; }
+  catch (err) {
+    console.warn(err); UI.cloudMsg = { offline: "There is no internet connection. Try again when there is.", signin: wrongCode, busy: "Dropbox is busy. Try again in a minute." }[err.kind] ?? (err.kind ? "That didn’t work. Try again." : err.message);
+    if (err.kind === "signin" && !S.cloud) await getSignInReady(true);
+  }
+  UI.cloudBusy = false;
+}
+cloud.onStatus(drawSoon);
+onChange(() => cloud.schedule());
+addEventListener("online", () => cloud.schedule(500));
+
+/** A session as the Create form shows it. */
+const fromSession = c => ({ ...blankForm(), mode: c.mode, count: String(c.count), rest: String(c.rest), roundRest: String(c.roundRest || 90), ex: c.ex.filter(x => library()[x.id]).map(x => ({ ...x })) });
+
 async function finishRestore(replace) {
   const done = await restore(UI.restore.found, replace);
   UI.restore = { found: done ? null : UI.restore.found, locked: null, pass: "", msg: done ?? "The restore failed. Nothing was changed." };
@@ -219,6 +332,7 @@ async function finishRestore(replace) {
 /* ---------- events ---------- */
 let busy = false;
 document.addEventListener("click", async ev => {
+  unlockSound();
   const b = ev.target.closest("[data-a]");
   if (!b || busy || !actions[b.dataset.a]) return;
   busy = true; UI.notice = "";
@@ -244,6 +358,10 @@ document.addEventListener("input", ev => {
   }
   else if (d.w) UI.editing[d.w] = d.w === "mins" ? (t.value = tidyNumber(t.value)) : t.value;
   else if ("newCat" in d) UI.newCat = t.value;
+  else if ("newKit" in d) UI.newKit = t.value;
+  else if ("code" in d) UI.code = t.value;
+  else if ("search" in d) { UI.search = t.value; document.getElementById("results").innerHTML = exerciseList(); }
+  else if (d.target) UI.form.ex[d.target].target = t.value;
   else if (d.form) UI.form[d.form] = t.value;
   else if (d.ex && d.ex !== "type") UI.exForm[d.ex] = t.value;
   else if (d.backup) UI.backup[d.backup] = t.value;
@@ -253,10 +371,11 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", async ev => {
   const t = ev.target, d = t.dataset;
   if (d.pick) UI[d.pick] = t.value;
+  else if (d.kit) { S.equipment.have = { ...S.equipment.have, [d.kit]: t.value.trim() }; saveEquipment(); return; }
   else if (d.ex === "type") UI.exForm.type = t.value;
   else if ("copy" in d) {
-    const c = allSessions().find(x => x.id === t.value), lib = library();
-    UI.form = c ? { name: `${c.name} copy`, mode: c.mode, count: String(c.count), rest: String(c.rest), roundRest: String(c.roundRest || 90), ex: c.ex.filter(id => lib[id]), msg: "" } : blankForm();
+    const c = allSessions().find(x => x.id === t.value);
+    UI.form = c ? { ...fromSession(c), name: `${c.name} copy` } : blankForm();
   }
   else if ("pictures" in d) await addPictures(UI.exForm, [...t.files]);
   else if ("backupFile" in d) await openBackup(t.files[0]);
@@ -284,29 +403,29 @@ async function describeStorage() {
   try {
     const { usage } = await navigator.storage.estimate(), safe = await navigator.storage.persisted();
     storageText = `Using about ${size(usage ?? 0)}. ${safe ? "This device has agreed to keep the data." : "This device may clear the data if it runs short of space."}`;
-    if (UI.settings) draw();
+    if (UI.page === "settings") drawSoon();
   } catch { /* older browsers can't say */ }
 }
 
 /* ---------- starting up and staying in step ---------- */
 async function start() {
   if (document.documentElement.dataset.preview) memory.only = true;
-  try { await load(); loadError = null; ready = true; } catch (err) { console.error(err); loadError = err; }
+  try { await load(); loadError = null; ready = true; applyTheme(); cloud.schedule(1500); } catch (err) { console.error(err); loadError = err; }
 }
 /** Pick up anything saved in another tab. Redraws only if something changed, so an open file picker isn't disturbed. */
 async function refresh() {
   if (!ready || memory.only) return;
   const before = JSON.stringify(S);
-  try { await load(); if (JSON.stringify(S) !== before) draw(); } catch (err) { console.error(err); }
+  try { await load(); if (JSON.stringify(S) !== before) { applyTheme(); draw(); } } catch (err) { console.error(err); }
 }
 onSaved(draw);
 onOtherTab(refresh);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); keepAwake(); cloud.schedule(1000); } });
 
 let waiting = null, updating = false;
 async function offline() {
   if (!("serviceWorker" in navigator) || !isSecureContext || document.documentElement.dataset.preview) return;
-  const found = worker => { waiting = worker; UI.updateReady = true; if (ready && !S.active) draw(); };
+  const found = worker => { waiting = worker; UI.updateReady = true; if (!S.active) drawSoon(); };
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (updating) location.reload(); });
   const reg = await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
   if (reg.waiting) found(reg.waiting);
@@ -316,5 +435,5 @@ async function offline() {
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
-start().then(() => { draw(); setInterval(tick, 500); });
+start().then(() => { draw(); setInterval(tick, 200); });
 offline().catch(err => console.warn("Offline use is not available:", err));

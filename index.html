@@ -1,26 +1,25 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- The browser may only load files from this app's own address. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- Files may only come from this app's own address. Dropbox is there for automatic backup, if switched on. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#101828" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1e2126">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Workout log">
+<meta name="apple-mobile-web-app-title" content="Spotter">
 <meta name="format-detection" content="telephone=no">
-<title>Workout log</title>
+<title>Spotter</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="stylesheet" href="./css/app.css">
 </head>
 <body>
-<main id="app"><h1>Workout log</h1><p>Opening your records…</p></main>
-<div id="timer" role="group" aria-label="Rest timer" hidden><b>Rest</b><span id="clock"></span><button data-a="timerPause">Pause</button><button data-a="timerMore">+30 s</button><button data-a="timerStop">Stop</button></div>
+<main id="app"><h1>Spotter</h1><p>Opening your records…</p></main>
+<div id="timer" role="group" aria-label="Rest timer" hidden><span id="clock"></span><button data-a="timerPause">Pause</button><button data-a="timerMore">+30 s</button><button data-a="timerStop">Stop</button></div>
 <script type="module" src="./js/app.js"></script>
 </body>
 </html>

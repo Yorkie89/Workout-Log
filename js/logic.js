@@ -10,12 +10,15 @@ export const snapshot = (x, count) => ({
   sets: Array.from({ length: count }, (_, i) => setsFor(x, i + 1)).flat(),
 });
 
+/** end = when it finishes, left = seconds held while paused, total = full length for the progress bar. */
+export const noTimer = () => ({ end: 0, left: 0, total: 0 });
+
 export function newWorkout(session, lib, log) {
   const w = {
     id: newId(), sessionId: session.id, name: session.name, mode: session.mode, rounds: session.count,
     rest: session.rest, roundRest: session.roundRest, startedAt: Date.now(), pausedAt: 0, pausedFor: 0,
-    showLast: false, timer: { end: 0, left: 0 },
-    ex: session.ex.map(id => lib[id]).filter(Boolean).map(x => snapshot(x, session.count)),
+    showLast: false, timer: noTimer(),
+    ex: session.ex.filter(x => lib[x.id]).map(x => snapshot({ ...lib[x.id], target: x.target || lib[x.id].target }, session.count)),
   };
   // Start with the assisted switch where it was left last time.
   w.ex.forEach(e => { if (e.type === "a") e.assist = !!lastRecord(e.id, w.sessionId, log)?.assist; });
@@ -96,7 +99,20 @@ export function totals(w) {
   }
   return { kg: Math.round(kg), r, n, min: w.mins };
 }
-export const workoutsInWeek = (log, start) => log.filter(w => +monday(fromIso(w.date)) === +start).length;
+/** That week's workouts, oldest first. */
+export const inWeek = (log, start) => log.filter(w => +monday(fromIso(w.date)) === +start).reverse();
+
+/** The session to suggest: the favourite (or built-in) one done longest ago. */
+export function nextSession(sessions, fav, log) {
+  const pool = sessions.filter(t => fav[t.id]), list = pool.length ? pool : sessions.filter(t => t.builtIn);
+  const last = t => log.find(w => w.sessionId === t.id)?.startedAt ?? 0;
+  return [...list].sort((a, b) => last(a) - last(b))[0];
+}
+/** Rep targets: "10", or a range such as "8–12". Returns null if it isn't one. */
+export function tidyTarget(text) {
+  const m = /^\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?\s*$/.exec(text);
+  return m && +m[1] > 0 && (!m[2] || +m[2] > +m[1]) ? m[2] ? `${+m[1]}–${+m[2]}` : String(+m[1]) : null;
+}
 
 /* ---------- history and feedback ---------- */
 const max = a => a.length ? Math.max(...a) : null;
@@ -138,7 +154,7 @@ export function exampleLog(sessions, lib) {
     const d = new Date(start); d.setDate(d.getDate() - (5 - wk) * 7 + [0, 1, 3, 5][q]);
     if (d > new Date() || (wk === 2 && q === 3)) return;
     const rounds = wk < 2 ? 2 : 3;
-    const ex = t.ex.map((id, x) => {
+    const ex = t.ex.map(({ id }, x) => {
       const e = snapshot(lib[id], rounds);
       e.sets = e.sets.map(s => ({ ...s, d: true, kg: e.type === "w" ? 8 + (x % 3) * 4 + Math.floor(wk / 2) * 2 : null,
         r: e.type === "t" ? null : (parseInt(e.target) || 8) + (wk % 2) + (wk > 3 ? 1 : 0), sec: e.type === "t" ? 30 + wk * 3 : null }));
