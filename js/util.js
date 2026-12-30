@@ -39,3 +39,11 @@ export const toNumber = v => {
 export const round2 = n => +n.toFixed(2);
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const size = b => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`;
+
+/** "Name", or "Name 1", "Name 2" and so on if it is taken. */
+export function freeName(name, taken, max) {
+  let out = name;
+  for (let n = 1; taken.has(out.toLowerCase()); n++) out = `${name.slice(0, max - String(n).length - 1).trim()} ${n}`;
+  taken.add(out.toLowerCase());
+  return out;
+}

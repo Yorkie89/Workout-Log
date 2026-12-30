@@ -13,7 +13,7 @@ import { EXERCISES, SESSIONS } from "./data.js";
 import { S, UI, allCats, allEquipment, allSessions, commit, everySession, library, load, meta } from "./state.js";
 import { readAll } from "./store.js";
 import { BackupError, arr, cleanExercise, cleanImages, cleanList, link, oneOf, str, whole } from "./backup.js";
-import { isoDate, newId } from "./util.js";
+import { freeName, isoDate, newId } from "./util.js";
 
 const APP = "spotter-share", FORMAT = 1;
 export const KINDS_SHARED = [["exercises", "Exercises"], ["templates", "Workouts"], ["programmes", "Programmes"]];
@@ -65,20 +65,13 @@ export function readShare(text) {
     created: str(f.created),
     exercises: once(named(f.exercises).map(e => ({ ...cleanExercise(e), cats: arr(e.cats).map(c => str(c, 30).trim()).filter(Boolean), needs: arr(e.needs).map(x => str(x)).filter(Boolean), url: link(e.url), builtIn: !!e.builtIn, picked: tick(e) }))),
     templates: once(named(f.templates).map(t => ({ id: str(t.id), name: str(t.name, 60).trim(), mode: oneOf(t.mode, ["standard", "circuit"]), count: whole(t.count, 1, 20, 3), rest: whole(t.rest, 0, 3600, 60), roundRest: whole(t.roundRest, 0, 3600, 90), ex: cleanList(t.ex), builtIn: !!t.builtIn, picked: tick(t) }))),
-    programmes: once(named(f.programmes).map(p => ({ id: str(p.id), name: str(p.name, 60).trim(), items: arr(p.items).map(x => str(x)).filter(Boolean), perWeek: whole(p.perWeek, 1, 7, 4), weeks: whole(p.weeks, 0, 104, 0), days: [...new Set(arr(p.days).filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort(), picked: true }))),
+    programmes: once(named(f.programmes).map(p => ({ id: str(p.id), name: str(p.name, 60).trim(), items: arr(p.items).map(x => str(x)).filter(Boolean), perWeek: whole(p.perWeek, 0, 7, 0), weeks: whole(p.weeks, 0, 104, 0), days: [...new Set(arr(p.days).filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort(), picked: true }))),
     equipment: arr(f.equipment).map(q => ({ id: str(q?.id), name: str(q?.name, 40).trim() })).filter(q => q.id && q.name),
     images: cleanImages(f.images),
   };
 }
 
 /* ---------- working out what adding a file would do ---------- */
-/** "Name", or "Name 1", "Name 2" and so on if it is taken. */
-function freeName(name, taken, max) {
-  let out = name;
-  for (let n = 1; taken.has(out.toLowerCase()); n++) out = `${name.slice(0, max - String(n).length - 1).trim()} ${n}`;
-  taken.add(out.toLowerCase());
-  return out;
-}
 const mineAlready = (list, id) => list.find(x => x.id === id || x.from === id);
 
 /** take: { exercises, templates, programmes } as Sets of ids from the file. Changes nothing. */

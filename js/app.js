@@ -8,6 +8,7 @@ import { check, makeBackup, readFile, restore, unlock } from "./backup.js";
 import { KINDS_SHARED, addShare, makeShare, readShare, shareable } from "./share.js";
 import { summary } from "./views/share.js";
 import { restarted, withNewItems } from "./programme.js";
+import { addReadyMade } from "./readymade.js";
 import * as cloud from "./cloud.js";
 import { beep, keepAwake, unlockSound } from "./device.js";
 import { canTick, editScreen, greyFor, summaryScreen, workoutScreen } from "./views/workout.js";
@@ -134,6 +135,8 @@ function removeLast(sets, no, key, apply) {
   apply(); keep();
 }
 
+const nowFollowing = (name, was) => `You are now following ${name}.${was && was !== name ? ` ${was} is paused with its place kept.` : ""}`;
+
 /* ---------- actions: one per data-a value. b = the button's data ---------- */
 const actions = {
   // Moving round
@@ -186,11 +189,11 @@ const actions = {
 
   // Programmes
   making: b => { UI.making = b.k; },
-  newWorkout: () => { UI.tab = 3; UI.making = "workout"; top(); },
-  newProgramme: () => { UI.tab = 3; UI.making = "programme"; if (UI.prog.id) UI.prog = blankProgramme(); top(); },
+  newWorkout: () => { UI.page = ""; UI.tab = 3; UI.making = "workout"; top(); },
+  newProgramme: () => { UI.page = ""; UI.tab = 3; UI.making = "programme"; if (UI.prog.id) UI.prog = blankProgramme(); top(); },
   editProgramme: b => {
     const p = S.programmes.list.find(x => x.id === b.k), have = allSessions().map(t => t.id);
-    UI.prog = { id: p.id, name: p.name, items: p.items.filter(id => have.includes(id)), days: [...p.days], perWeek: String(p.perWeek), weeks: p.weeks ? String(p.weeks) : "", msg: "" }; UI.tab = 3; UI.making = "programme"; top();
+    UI.prog = { id: p.id, name: p.name, items: p.items.filter(id => have.includes(id)), days: [...p.days], perWeek: p.perWeek ? String(p.perWeek) : "", weeks: p.weeks ? String(p.weeks) : "", msg: "" }; UI.tab = 3; UI.making = "programme"; top();
   },
   progAdd: b => { UI.prog.items.push(b.k); UI.prog.msg = ""; },
   progAddAll: () => { UI.prog.items.push(...allSessions().map(t => t.id)); UI.prog.msg = ""; },
@@ -199,9 +202,10 @@ const actions = {
   progDay: b => { const f = UI.prog, d = +b.k; f.days = f.days.includes(d) ? f.days.filter(x => x !== d) : [...f.days, d].sort(); },
   saveProgramme: async () => {
     const f = UI.prog, name = f.name.trim(), n = v => /^\d+$/.test(v.trim()) ? +v : NaN, { list, active } = S.programmes;
-    const perWeek = f.days.length || (f.perWeek.trim() ? n(f.perWeek) : Math.min(7, f.items.length)), weeks = f.weeks.trim() ? n(f.weeks) : 0;
+    const perWeek = f.days.length || (f.perWeek.trim() ? n(f.perWeek) : 0), weeks = f.weeks.trim() ? n(f.weeks) : 0;
     f.msg = !name ? "Add a name." : list.some(p => p.id !== f.id && p.name.toLowerCase() === name.toLowerCase()) ? "You already have a programme with that name."
-      : !f.items.length ? "Add at least one workout." : !(perWeek >= 1 && perWeek <= 7) ? "Workouts a week must be a whole number from 1 to 7." : !(weeks >= 0 && weeks <= 104) ? "Weeks must be a whole number up to 104, or blank to keep going." : "";
+      : !f.items.length ? "Add at least one workout." : (f.perWeek.trim() || f.days.length) && !(perWeek >= 1 && perWeek <= 7) ? "Workouts a week must be a whole number from 1 to 7, or blank to go at your own pace." : !(weeks >= 0 && weeks <= 104) ? "Weeks must be a whole number up to 104, or blank to keep going."
+      : weeks && !perWeek ? "To set a number of weeks, also add workouts a week or training days." : "";
     if (f.msg) return;
     const old = list.find(p => p.id === f.id), shared = { name, perWeek, weeks, days: f.days };
     let p;
@@ -213,12 +217,17 @@ const actions = {
     UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = follow || p.id === active ? 0 : 1; UI.notice = follow ? `You are now following ${name}.` : `${name} saved.`; top();
   },
   cancelProgramme: () => { if (UI.prog.id) { UI.tab = 1; UI.making = "workout"; } UI.prog = blankProgramme(); top(); },
+  useReadyMade: async b => {
+    const was = activeProgramme()?.name, p = await addReadyMade(b.k); if (!p) return;
+    UI.page = ""; UI.tab = 0; UI.notice = nowFollowing(p.name, was); top();
+  },
   programmeFollow: async b => {
     // Following one again carries on from where it was.
+    const was = activeProgramme()?.name;
     const list = S.programmes.list.map(p => p.id === b.k && !p.startedAt ? restarted(p) : p);
-    if (await saveProgrammes(list, b.k)) { UI.tab = 0; UI.notice = `You are now following ${activeProgramme().name}.`; top(); }
+    if (await saveProgrammes(list, b.k)) { UI.page = ""; UI.tab = 0; UI.notice = nowFollowing(activeProgramme().name, was); top(); }
   },
-  programmeStop: async () => { const name = activeProgramme()?.name; if (await saveProgrammes(S.programmes.list, null)) UI.notice = `Stopped following ${name}. Follow it again to carry on where you were.`; },
+  programmeStop: async () => { const name = activeProgramme()?.name; if (await saveProgrammes(S.programmes.list, null)) UI.notice = `${name} is paused. Carry on with it whenever you like.`; },
   programmeAgain: b => saveProgrammes(S.programmes.list.map(p => p.id === b.k ? restarted(p) : p), b.k),
   programmeRestart: async b => { if (confirmed("programmeRestart" + b.k) && await actions.programmeAgain(b)) { UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = 0; top(); } },
   deleteProgramme: async b => { if (confirmed("deleteProgramme" + b.k) && await saveProgrammes(S.programmes.list.filter(p => p.id !== b.k), S.programmes.active === b.k ? null : S.programmes.active)) { UI.prog = blankProgramme(); UI.making = "workout"; UI.tab = 1; UI.notice = "Programme deleted."; top(); } },
@@ -491,6 +500,7 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", async ev => {
   const t = ev.target, d = t.dataset;
   if (d.pick) UI[d.pick] = t.value;
+  else if ("goal" in d) { S.prefs.goal = +t.value; savePrefs(); }
   else if (d.kit) { S.equipment.have = { ...S.equipment.have, [d.kit]: t.value.trim() }; saveEquipment(); return; }
   else if (d.ex === "type") UI.exForm.type = t.value;
   else if ("copy" in d) {

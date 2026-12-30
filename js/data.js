@@ -51,6 +51,14 @@ const FIRST = [
   ex("plank", "Plank", "Core", "t", "30–45"),
   ex("side-plank", "Side plank", "Core", "t", "30", { side: true }),
 
+  // No equipment
+  ex("bw-squat", "Bodyweight squat", "Lower body,Quads,Glutes", "b", "10–15"),
+  ex("bw-reverse-lunge", "Bodyweight reverse lunge", "Lower body,Quads,Glutes", "b", "8–12", { side: true }),
+  ex("incline-push-up", "Incline push-up", "Push,Upper body,Chest,Triceps,Core", "b", "6–12"),
+  ex("glute-bridge", "Glute bridge", "Lower body,Glutes,Hamstrings", "b", "12–15"),
+  ex("bird-dog", "Bird dog", "Core,Glutes", "b", "8–10", { side: true }),
+  ex("bw-calf-raise", "Standing calf raise", "Lower body,Calves", "b", "15–20"),
+
   // For other equipment
   ex("bb-back-squat", "Barbell back squat", "Lower body,Quads,Glutes,Core", "w", "6–10", { ...using("barbell", "squat-rack"), tip: BAR }),
   ex("bb-bench-press", "Barbell bench press", "Push,Upper body,Chest,Triceps,Shoulders", "w", "6–10", { ...using("barbell", "flat-bench", "squat-rack"), tip: BAR }),

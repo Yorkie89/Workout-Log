@@ -17,19 +17,20 @@ function pastWeeks(log) {
   return `<h2>Last five weeks</h2><div class="weeks">${[5, 4, 3, 2, 1].map(q => {
     const d = new Date(now); d.setDate(d.getDate() - q * 7);
     const done = inWeek(log, d);
-    return `<div><span class="stack" aria-hidden="true">${done.slice(0, 7).map(w => `<i class="${colourOf(w.sessionId)}"></i>`).join("")}</span><b>${done.length}<small>/${weekTarget()}</small></b><small>${d.getDate()}/${d.getMonth() + 1}</small></div>`;
+    return `<div><span class="stack" aria-hidden="true">${done.slice(0, 7).map(w => `<i class="${colourOf(w.sessionId)}"></i>`).join("")}</span><b>${done.length}${weekTarget() ? `<small>/${weekTarget()}</small>` : ""}</b><small>${d.getDate()}/${d.getMonth() + 1}</small></div>`;
   }).join("")}</div>`;
 }
 
 const weighRow = () => { const w = S.weights.at(-1); return `<button class="link" data-a="page" data-k="weight"><span><b>Body weight: ${w.kg} kg</b><small>${ukDate(w.date)}. Tap to add today’s.</small></span>${icon("down")}</button>`; };
 
 function hero(log) {
-  const start = monday(new Date()), n = inWeek(log, start).length, left = weekTarget() - n;
+  const start = monday(new Date()), n = inWeek(log, start).length, target = weekTarget(), left = target - n;
+  const title = !target ? n ? `${plural(n, "workout")} this week` : "Ready when you are" : left > 0 ? `${left} to go this week` : left ? `${n} this week` : "Bar loaded";
   const p = activeProgramme(), g = p && programmeProgress(p), when = p ? schedule(p, S.log).when : "";
   const t = p && !g.finished ? allSessions().find(x => x.id === g.next) : p ? null : nextSession(allSessions(), S.fav, log);
-  return `<section class="hero"><h1>${left > 0 ? `${left} to go this week` : left ? `${n} this week` : "Bar loaded"}</h1>${weekBar(log, start)}
+  return `<section class="hero"><h1>${title}</h1>${weekBar(log, start)}
     ${t ? `<button class="next ${colourOf(t.id)}" data-a="start" data-k="${esc(t.id)}"><span><small>Next up${when ? `, ${when}` : ""}</small><b>${esc(t.name)}</b><small>${KINDS[t.mode]}, ${plural(t.ex.length, "exercise")}</small></span><strong>Start</strong></button>` : p && g.finished ? "" : `<button class="big go" data-a="newWorkout">Create a workout</button>`}
-    ${p ? programmePanel(p, g) : allSessions().length ? `<button class="link" data-a="newProgramme"><span><b>Follow a programme</b><small>Put your workouts in order and always know what’s next.</small></span>${icon("down")}</button>` : ""}</section>`;
+    ${p ? programmePanel(p, g) : `<button class="link" data-a="${S.programmes.list.length ? "tab" : "page"}" data-k="${S.programmes.list.length ? 1 : "readymade"}"><span><b>Follow a programme</b><small>${S.programmes.list.length ? "Carry on with one of yours, or pick a new one." : "Pick a ready-made one, or build your own."}</small></span>${icon("down")}</button>`}</section>`;
 }
 
 /** Recent sessions set by set, or one line over a longer time. x: history, oldest first. */
@@ -106,7 +107,7 @@ function reminder() {
 
 export function dashboard() {
   const demo = UI.demo && !S.log.length, log = demo ? exampleLog(SESSIONS, library()) : S.log, weights = demo ? exampleWeights() : S.weights;
-  if (!log.length) return `${hero(log)}<p>Each workout adds a plate. Fill the bar with ${weekTarget()} a week, and your progress will build up here.</p><button class="big" data-a="demo">See it with example data</button>`;
+  if (!log.length) return `${hero(log)}<p>Each workout adds a plate to the bar, and your progress will build up here.</p><button class="big" data-a="demo">See it with example data</button>`;
   return `${demo ? `<div class="note"><b>Example data</b><p>These figures are made up and are not saved.</p><button data-a="demo">Hide example data</button></div>` : reminder()}
     ${hero(log)}${pastWeeks(log)}${S.weights.length ? weighRow() : ""}<h2>Progress</h2>${segments("dashView", [[0, "By workout"], [1, "By exercise"], [2, "Overall"]], UI.dashView)}
     ${UI.dashView === 2 ? segments("range", RANGES.slice(1), S.prefs.range === "recent" ? "3" : S.prefs.range) : ranges()}

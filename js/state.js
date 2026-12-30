@@ -1,8 +1,7 @@
 // What the app knows (S), what the screen is showing (UI), and the only functions that save.
 import { CATEGORIES, EQUIPMENT, EXERCISES, SESSIONS } from "./data.js";
 import { readAll, readOne, write } from "./store.js";
-import { progress } from "./programme.js";
-import { WEEK_TARGET } from "./config.js";
+import { progress, settle } from "./programme.js";
 
 /** Saved on the device. */
 export const S = {
@@ -121,11 +120,11 @@ export function colourOf(sessionId) {
 /* ---------- programmes ---------- */
 export const activeProgramme = () => S.programmes.list.find(p => p.id === S.programmes.active) ?? null;
 export const programmeProgress = p => progress(p, S.log, allSessions().map(t => t.id));
-/** Workouts that fill the bar each week. */
-export const weekTarget = () => activeProgramme()?.perWeek ?? WEEK_TARGET;
+/** Workouts that fill the bar each week. 0 = no weekly number, which is how everyone starts. */
+export const weekTarget = () => activeProgramme()?.perWeek || S.prefs.goal || 0;
 /** Save the list and which one is followed together. */
 export async function saveProgrammes(list, active) {
-  const value = { list, active };
+  const value = { list: settle(list, active), active };
   if (!await commit([meta("programmes", value)])) return false;
   S.programmes = value; return true;
 }

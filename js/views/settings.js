@@ -1,13 +1,14 @@
 // Settings, My equipment and Backup.
-import { S, UI, allEquipment } from "../state.js";
+import { S, UI, activeProgramme, allEquipment } from "../state.js";
 import { EQUIPMENT } from "../data.js";
 import { APP_NAME, VERSION } from "../config.js";
 import { available } from "../cloud.js";
 import { esc, isoDate, plural, size, ukDate } from "../util.js";
 import { RANGES } from "../trends.js";
-import { icon, pick, segments, toggle, twice } from "./parts.js";
+import { icon, pick, options, segments, toggle, twice } from "./parts.js";
 import { weightChart } from "./dashboard.js";
 import { shareBody } from "./share.js";
+import { readyMadeList } from "./programme.js";
 
 const day = ms => ukDate(isoDate(new Date(ms)));
 const when = ms => `${day(ms)} at ${new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
@@ -15,16 +16,19 @@ const head = (title, back = "settings") => `<header class="sub"><button class="r
 const go = (key, title, note) => `<button class="link" data-a="page" data-k="${key}"><span><b>${title}</b><small>${note}</small></span>${icon("down")}</button>`;
 
 function settings(storage) {
-  const n = Object.keys(S.equipment.have).length, p = S.prefs;
+  const n = Object.keys(S.equipment.have).length, p = S.prefs, on = activeProgramme();
   return `${head("Settings", "")}${go("equipment", "My equipment", n ? plural(n, "item") : "Not set up")}
     ${go("weight", "Body weight", S.weights.length ? `${S.weights.at(-1).kg} kg on ${ukDate(S.weights.at(-1).date)}` : "Optional")}
     ${go("share", "Share and import", "Send or add exercises, workouts and programmes")}
     ${go("backup", "Backup", S.cloud ? S.cloud.state === "ok" ? "Automatic, to your Dropbox" : "Automatic backup has stopped" : `Last backup: ${S.lastBackup ? day(S.lastBackup) : "never"}`)}
     <section><h2>During a workout</h2>${toggle("pref", "sound", "Rest timer sound", p.sound, "Your iPhone must not be on silent.")}${toggle("pref", "awake", "Keep the screen on", p.awake, "The timer can’t sound while the phone is locked.")}</section>
+    <section><h2>Weekly goal (optional)</h2><select data-goal aria-label="Weekly goal">${options([[0, "No goal, go at my own pace"], ...[1, 2, 3, 4, 5, 6, 7].map(g => [g, `${plural(g, "workout")} a week`])], p.goal || 0)}</select>
+      ${on?.perWeek ? `<p>You’re following ${esc(on.name)}, so the Dashboard uses its ${on.perWeek} a week.</p>` : ""}</section>
     <section><h2>Appearance</h2>${segments("theme", [["dark", "Dark"], ["light", "Light"], ["auto", "Match phone"]], p.theme)}</section>
     <section><h2>About</h2><p>${APP_NAME} ${VERSION}. ${storage}</p><p>No account and no tracking. ${S.cloud ? "Your records are on this device and in your own Dropbox." : "Your records stay on this device."} The default sessions are not medical advice. If you have an injury or health condition, check with a professional first.</p></section>`;
 }
 
+const readymade = () => `${head("Ready-made programmes", "")}${readyMadeList()}`;
 const share = () => `${head("Share and import", UI.from === "settings" ? "settings" : "")}${shareBody()}`;
 
 function weight() {
@@ -85,4 +89,4 @@ function backup() {
     <section><h2>Restore</h2>${restorePanel()}<p role="alert">${esc(UI.restore.msg)}</p></section>`;
 }
 
-export const page = storage => ({ settings, equipment, weight, share, backup })[UI.page](storage);
+export const page = storage => ({ settings, equipment, weight, share, backup, readymade })[UI.page](storage);

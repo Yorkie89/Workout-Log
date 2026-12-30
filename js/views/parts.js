@@ -31,12 +31,12 @@ export const options = (list, chosen) => list.map(([v, t]) =>
 /* ---------- the week, drawn as plates on a bar ---------- */
 const HEIGHTS = [52, 70, 88, 106];
 export function weekBar(log, start, { fresh = "" } = {}) {
-  const done = inWeek(log, start), target = weekTarget(), slots = Math.max(target, done.length), w = Math.min(40, 262 / slots - 9);
+  const done = inWeek(log, start), target = weekTarget(), slots = Math.max(target || 1, done.length), w = Math.min(40, 262 / slots - 9);
   const plates = Array.from({ length: slots }, (_, i) => {
     const h = HEIGHTS[Math.min(i, 3)], x = 42 + i * (w + 9), t = done[i];
     return `<rect class="${t ? `plate ${colourOf(t.sessionId)}` : "slot"} ${t && t.id === fresh ? "fresh" : ""}" x="${x}" y="${60 - h / 2}" width="${w}" height="${h}" rx="${Math.min(10, w / 3)}"/>`;
   });
-  return `<svg class="weekbar" viewBox="0 0 320 120" role="img" aria-label="${done.length} of ${target} workouts this week"><rect class="bar" x="0" y="55" width="320" height="10" rx="5"/><rect class="bar" x="24" y="40" width="10" height="40" rx="4"/>${plates.join("")}</svg>`;
+  return `<svg class="weekbar" viewBox="0 0 320 120" role="img" aria-label="${target ? `${done.length} of ${target} workouts this week` : `Workouts this week: ${done.length}`}"><rect class="bar" x="0" y="55" width="320" height="10" rx="5"/><rect class="bar" x="24" y="40" width="10" height="40" rx="4"/>${plates.join("")}</svg>`;
 }
 
 /* ---------- exercises ---------- */

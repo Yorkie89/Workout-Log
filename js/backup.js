@@ -2,6 +2,7 @@
 import { S, commit, meta, load, UI } from "./state.js";
 import { readAll } from "./store.js";
 import { isoDate } from "./util.js";
+import { settle } from "./programme.js";
 
 const APP = "workout-log", FORMAT = 2, ROUNDS = 600000;
 
@@ -80,9 +81,10 @@ function cleanWorkout(w) {
 export const cleanList = v => arr(v).map(x => typeof x === "string" ? { id: str(x), target: "" } : { id: str(x?.id), target: target(x?.target) }).filter(x => x.id);
 
 const cleanProgramme = p => ({
-  id: str(p?.id), name: str(p?.name, 60) || "Programme", items: ids(p?.items), perWeek: whole(p?.perWeek, 1, 7, 4), weeks: whole(p?.weeks, 0, 104, 0),
+  id: str(p?.id), name: str(p?.name, 60) || "Programme", items: ids(p?.items), perWeek: whole(p?.perWeek, 0, 7, 0), weeks: whole(p?.weeks, 0, 104, 0),
   days: [...new Set(arr(p?.days).filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort(), startedAt: num(p?.startedAt) ?? 0, from: num(p?.from) ?? 0, before: whole(p?.before, 0, 1e5, 0),
-  skips: arr(p?.skips).map(s => ({ at: num(s?.at) ?? 0, sessionId: str(s?.sessionId) })), created: num(p?.created) ?? 0, ...extra("origin", str(p?.origin)),
+  skips: arr(p?.skips).map(s => ({ at: num(s?.at) ?? 0, sessionId: str(s?.sessionId) })), created: num(p?.created) ?? 0, ...extra("origin", str(p?.origin)), ...extra("made", str(p?.made)), ...extra("pausedAt", num(p?.pausedAt)),
+  ...(arr(p?.gaps).length ? { gaps: arr(p.gaps).slice(0, 1000).map(g => ({ from: num(g?.from) ?? 0, to: num(g?.to) ?? 0 })) } : {}),
 });
 
 export const cleanImages = v => arr(v).map(i => ({ id: str(i?.id), imgs: arr(i?.imgs).filter(x => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(x)) })).filter(i => i.id);
@@ -129,7 +131,8 @@ export async function restore(b, replace) {
   const days = new Set(S.weights.map(w => w.date));
   ops.push(meta("weights", replace ? b.weights : [...S.weights, ...b.weights.filter(w => !days.has(w.date))].sort((x, y) => x.date.localeCompare(y.date))));
   const mineP = S.programmes, theirs = b.programmes;
-  ops.push(meta("programmes", replace ? theirs : { list: [...mineP.list, ...theirs.list.filter(x => !mineP.list.some(y => y.id === x.id))], active: mineP.active ?? theirs.active }));
+  const active = replace ? theirs.active : mineP.active ?? theirs.active;
+  ops.push(meta("programmes", { list: settle(replace ? theirs.list : [...mineP.list, ...theirs.list.filter(x => !mineP.list.some(y => y.id === x.id))], active), active }));
   const q = b.equipment, mine = S.equipment;
   if (q) ops.push(meta("equipment", replace ? q : { on: mine.on, have: { ...q.have, ...mine.have }, custom: [...mine.custom, ...q.custom.filter(x => !mine.custom.some(y => y.id === x.id))] }));
   if (!await commit(ops)) return null;
